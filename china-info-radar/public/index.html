@@ -1,0 +1,167 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <meta name="color-scheme" content="light dark" />
+  <title>PULSE · 全球智讯</title>
+  <link rel="stylesheet" href="/app.css" />
+</head>
+<body>
+  <!-- 顶部 Bloomberg 式实时行情与状态条 -->
+  <div class="ticker-bar" aria-label="全球实时汇率与数据源状态">
+    <div class="ticker-inner">
+      <div class="ticker-left" id="ticker-fx">
+        <span class="live-tag"><span class="live-dot"></span>LIVE</span>
+        <span class="ticker-meta">正在同步全球市场汇率与 42 个信源…</span>
+      </div>
+      <div class="ticker-right" id="ticker-status"></div>
+    </div>
+  </div>
+
+  <!-- 编辑部报头与主导航 -->
+  <header class="masthead">
+    <div class="masthead-top">
+      <button class="brand-wrap" id="btn-home" type="button" title="返回全景头版">
+        <span class="brand-wordmark"><span class="brand-dot" aria-hidden="true"></span>PULSE · 全球智讯</span>
+        <span class="brand-date" id="today-date"></span>
+      </button>
+
+      <nav class="domain-switch" role="group" aria-label="视图切换" id="domain-switch">
+        <button type="button" data-domain="frontpage" aria-pressed="true">全景头版</button>
+        <button type="button" data-domain="cn" aria-pressed="false">国内</button>
+        <button type="button" data-domain="intl" aria-pressed="false">国际</button>
+        <button type="button" data-domain="keywords" aria-pressed="false">关键词追踪</button>
+      </nav>
+
+      <div class="header-actions">
+        <label class="search-box">
+          <span class="sr-only">搜索当前情报</span>
+          <svg class="i" viewBox="0 0 24 24" aria-hidden="true"><circle cx="11" cy="11" r="8"/><path d="m21 21-4.3-4.3"/></svg>
+          <input id="search" type="search" placeholder="筛选情报…" autocomplete="off" />
+          <span class="search-kbd">/</span>
+        </label>
+
+        <button class="btn btn-icon" id="btn-refresh" type="button" aria-label="重新采集" title="重新采集 (R)">
+          <svg class="i" viewBox="0 0 24 24" aria-hidden="true"><path d="M21 12a9 9 0 0 0-9-9 9.75 9.75 0 0 0-6.74 2.74L3 8"/><path d="M3 3v5h5"/><path d="M3 12a9 9 0 0 0 9 9 9.75 9.75 0 0 0 6.74-2.74L21 16"/><path d="M16 16h5v5"/></svg>
+        </button>
+
+        <button class="btn btn-icon" id="btn-settings" type="button" aria-label="微信与定时设置" title="微信与定时设置 (Ctrl+,)">
+          <svg class="i" viewBox="0 0 24 24" aria-hidden="true"><path d="M4 21v-7"/><path d="M4 10V3"/><path d="M12 21v-9"/><path d="M12 8V3"/><path d="M20 21v-5"/><path d="M20 12V3"/><path d="M1 14h6"/><path d="M9 8h6"/><path d="M17 16h6"/></svg>
+        </button>
+
+        <button class="btn btn-primary" id="btn-push" type="button">
+          <svg class="i" viewBox="0 0 24 24" aria-hidden="true"><path d="m22 2-7 20-4-9-9-4Z"/><path d="M22 2 11 13"/></svg>
+          <span>推送简报</span>
+        </button>
+      </div>
+    </div>
+
+    <!-- 细粒度分类频道条 -->
+    <nav class="channel-bar" id="channel-bar" aria-label="细分频道"></nav>
+  </header>
+
+  <!-- 主内容区 -->
+  <main class="page" id="page" tabindex="-1">
+    <div class="empty-state"><strong>正在采集全球 42 个一手信源…</strong>请稍候数秒。</div>
+  </main>
+
+  <!-- 设置 Sheet -->
+  <dialog class="sheet" id="settings" aria-labelledby="settings-title">
+    <div class="sheet-head">
+      <h2 id="settings-title">企业微信推送与定时设置</h2>
+      <button class="btn" id="btn-cancel" type="button">关闭</button>
+    </div>
+    <div class="sheet-body">
+      <div>
+        <div class="group-title">企业微信群机器人</div>
+        <div class="card-group">
+          <div class="set-row col">
+            <label class="set-label" for="cfg-webhook">Webhook 地址</label>
+            <input class="text-input" id="cfg-webhook" type="url" placeholder="https://qyapi.weixin.qq.com/cgi-bin/webhook/send?key=…" autocomplete="off" />
+          </div>
+          <div class="set-row">
+            <span class="set-label">连通性检查</span>
+            <button class="btn" id="btn-test" type="button">发送测试消息</button>
+          </div>
+        </div>
+        <p class="group-help">企业微信群右上角「···」→「添加群机器人」→ 复制 Webhook 地址粘贴到上方。</p>
+      </div>
+
+      <div>
+        <div class="group-title">简报包含的分类</div>
+        <div id="cfg-categories"></div>
+        <div class="card-group" style="margin-top: 10px;">
+          <div class="set-row">
+            <span class="set-label" id="lbl-max">每个分类精选条数</span>
+            <div class="stepper" role="group" aria-labelledby="lbl-max">
+              <button type="button" id="step-down" aria-label="减少">−</button>
+              <output id="cfg-max">5</output>
+              <button type="button" id="step-up" aria-label="增加">+</button>
+            </div>
+          </div>
+          <div class="set-row">
+            <span class="set-label" id="lbl-fx">简报顶部附带人民币汇率</span>
+            <button class="switch" type="button" role="switch" aria-checked="true" id="cfg-fx" aria-labelledby="lbl-fx"></button>
+          </div>
+        </div>
+      </div>
+
+      <div>
+        <div class="group-title">定时自动推送</div>
+        <div class="card-group">
+          <div class="set-row">
+            <span class="set-label" id="lbl-sched">开启自动采集并推微信</span>
+            <button class="switch" type="button" role="switch" aria-checked="false" id="cfg-sched" aria-labelledby="lbl-sched"></button>
+          </div>
+          <div class="set-row">
+            <span class="set-label">推送频率</span>
+            <div class="domain-switch" id="cfg-mode">
+              <button type="button" data-mode="daily" aria-pressed="true">每天定时</button>
+              <button type="button" data-mode="interval" aria-pressed="false">固定间隔</button>
+            </div>
+          </div>
+          <div class="set-row" id="row-times">
+            <label class="set-label" for="cfg-times">每日时间点</label>
+            <input class="text-input" id="cfg-times" style="max-width: 240px;" placeholder="08:30, 12:30, 19:00" />
+          </div>
+          <div class="set-row" id="row-interval" hidden>
+            <label class="set-label" for="cfg-interval">间隔（分钟）</label>
+            <input class="text-input" id="cfg-interval" type="number" min="5" max="1440" style="max-width: 140px;" />
+          </div>
+          <div class="set-row">
+            <span class="set-label" id="lbl-dedup">智能去重（跳过已发旧消息）</span>
+            <button class="switch" type="button" role="switch" aria-checked="true" id="cfg-dedup" aria-labelledby="lbl-dedup"></button>
+          </div>
+        </div>
+      </div>
+
+      <div>
+        <div class="group-title">最近推送记录</div>
+        <div class="card-group" id="history"></div>
+      </div>
+    </div>
+    <div class="sheet-foot">
+      <button class="btn" id="btn-cancel-2" type="button">取消</button>
+      <button class="btn btn-primary" id="btn-save" type="button">保存设置</button>
+    </div>
+  </dialog>
+
+  <!-- 简报预览 Sheet -->
+  <dialog class="sheet" id="preview" aria-labelledby="preview-title">
+    <div class="sheet-head">
+      <h2 id="preview-title">企业微信简报预览</h2>
+      <button class="btn" id="btn-preview-close" type="button">关闭</button>
+    </div>
+    <div class="sheet-body" id="preview-body"></div>
+    <div class="sheet-foot">
+      <button class="btn" id="btn-preview-cancel" type="button">取消</button>
+      <button class="btn btn-primary" id="btn-preview-send" type="button">确认发送到微信群</button>
+    </div>
+  </dialog>
+
+  <div class="banner" id="banner" role="status" aria-live="polite"></div>
+
+  <script src="/app.js"></script>
+</body>
+</html>

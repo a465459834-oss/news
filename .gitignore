@@ -1,0 +1,11 @@
+# Runtime config & secrets (do not commit WeCom webhook keys)
+china-info-radar/config.json
+china-info-radar/push-history.json
+
+# Cloned third-party agent skills
+.agents/
+
+# Dependencies & OS files
+node_modules/
+.DS_Store
+Thumbs.db

@@ -1,0 +1,1820 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0, maximum-scale=1.0, user-scalable=no" />
+  <title>AETHER // GLSL 液态超体 & 65,000 粒子声画装置</title>
+  <style>
+    :root {
+      --bg: #020205;
+      --ink: rgba(242, 246, 255, 0.92);
+      --muted: rgba(210, 220, 240, 0.48);
+      --hairline: rgba(255, 255, 255, 0.12);
+      --glass: rgba(10, 12, 18, 0.56);
+      --accent: #7dd3fc;
+    }
+
+    * {
+      box-sizing: border-box;
+      margin: 0;
+      padding: 0;
+      user-select: none;
+      -webkit-user-select: none;
+    }
+
+    html, body {
+      width: 100%;
+      height: 100%;
+      overflow: hidden;
+      background: #010103;
+      color: var(--ink);
+      font-family: -apple-system, BlinkMacSystemFont, "SF Pro Display", "Segoe UI", "PingFang SC", sans-serif;
+      -webkit-font-smoothing: antialiased;
+    }
+
+    #viewport {
+      width: 100vw;
+      height: 100vh;
+      display: flex;
+      align-items: center;
+      justify-content: center;
+      background: radial-gradient(circle at 50% 45%, #090b12 0%, #010103 75%);
+    }
+
+    #stage {
+      position: relative;
+      width: 100%;
+      height: 100%;
+      overflow: hidden;
+      background: var(--bg);
+      transition: width 0.55s cubic-bezier(0.22, 1, 0.36, 1),
+                  height 0.55s cubic-bezier(0.22, 1, 0.36, 1),
+                  border-radius 0.55s ease,
+                  box-shadow 0.55s ease;
+    }
+
+    /* 9:16 抖音竖屏画幅 */
+    #stage.portrait {
+      height: min(94vh, 1120px);
+      width: calc(min(94vh, 1120px) * 9 / 16);
+      max-width: 96vw;
+      border-radius: 28px;
+      border: 1px solid rgba(255, 255, 255, 0.14);
+      box-shadow: 0 30px 100px rgba(0, 0, 0, 0.92), 0 0 1px rgba(255, 255, 255, 0.3);
+    }
+
+    #webgl-mount {
+      position: absolute;
+      inset: 0;
+      width: 100%;
+      height: 100%;
+    }
+
+    #webgl-mount canvas {
+      display: block;
+      width: 100% !important;
+      height: 100% !important;
+    }
+
+    /* 极简美术馆角标（极淡，不抢画面） */
+    .corner-meta {
+      position: absolute;
+      top: 24px;
+      left: 26px;
+      right: 26px;
+      display: flex;
+      justify-content: space-between;
+      align-items: flex-start;
+      pointer-events: none;
+      z-index: 6;
+      transition: opacity 0.5s ease;
+    }
+
+    .brand-mark {
+      display: flex;
+      flex-direction: column;
+      gap: 4px;
+    }
+
+    .brand-title {
+      font-size: 11px;
+      font-weight: 600;
+      letter-spacing: 5px;
+      text-transform: uppercase;
+      color: rgba(255, 255, 255, 0.78);
+    }
+
+    .brand-sub {
+      font-size: 10px;
+      letter-spacing: 2.2px;
+      color: var(--muted);
+      text-transform: uppercase;
+    }
+
+    .right-meta {
+      text-align: right;
+      display: flex;
+      flex-direction: column;
+      align-items: flex-end;
+      gap: 6px;
+    }
+
+    .scene-tag {
+      font-size: 10px;
+      letter-spacing: 2.6px;
+      color: rgba(255, 255, 255, 0.58);
+      text-transform: uppercase;
+    }
+
+    .rec-pill {
+      display: none;
+      align-items: center;
+      gap: 6px;
+      padding: 4px 10px;
+      border-radius: 999px;
+      background: rgba(220, 38, 38, 0.18);
+      border: 1px solid rgba(248, 113, 113, 0.45);
+      color: #fca5a5;
+      font-size: 10px;
+      letter-spacing: 1.6px;
+      font-family: "SFMono-Regular", Consolas, monospace;
+    }
+
+    .rec-pill.active {
+      display: inline-flex;
+    }
+
+    .rec-dot {
+      width: 6px;
+      height: 6px;
+      border-radius: 50%;
+      background: #ef4444;
+      box-shadow: 0 0 8px #ef4444;
+      animation: blink 1s infinite;
+    }
+
+    @keyframes blink {
+      0%, 100% { opacity: 1; }
+      50% { opacity: 0.25; }
+    }
+
+    /* 极简悬浮磨砂胶囊（3秒无操作自动隐身） */
+    .dock {
+      position: absolute;
+      bottom: 24px;
+      left: 50%;
+      transform: translateX(-50%);
+      z-index: 12;
+      display: flex;
+      align-items: center;
+      gap: 4px;
+      padding: 6px 8px;
+      border-radius: 999px;
+      background: var(--glass);
+      backdrop-filter: blur(22px) saturate(140%);
+      -webkit-backdrop-filter: blur(22px) saturate(140%);
+      border: 1px solid var(--hairline);
+      box-shadow: 0 18px 50px rgba(0, 0, 0, 0.65), inset 0 1px 0 rgba(255, 255, 255, 0.08);
+      transition: opacity 0.45s ease, transform 0.45s cubic-bezier(0.22, 1, 0.36, 1);
+      max-width: 94%;
+      overflow-x: auto;
+      scrollbar-width: none;
+    }
+
+    .dock::-webkit-scrollbar { display: none; }
+
+    body.ui-hidden .dock {
+      opacity: 0;
+      transform: translate(-50%, 24px);
+      pointer-events: none;
+    }
+
+    body.cinema-pure .corner-meta {
+      opacity: 0;
+    }
+
+    .dock-sep {
+      width: 1px;
+      height: 16px;
+      background: rgba(255, 255, 255, 0.12);
+      margin: 0 4px;
+      flex-shrink: 0;
+    }
+
+    .pill-btn {
+      appearance: none;
+      border: 1px solid transparent;
+      background: transparent;
+      color: rgba(235, 242, 255, 0.72);
+      font-size: 11.5px;
+      font-weight: 500;
+      letter-spacing: 0.4px;
+      padding: 6px 11px;
+      border-radius: 999px;
+      cursor: pointer;
+      white-space: nowrap;
+      transition: all 0.22s ease;
+      display: inline-flex;
+      align-items: center;
+      gap: 5px;
+    }
+
+    .pill-btn:hover {
+      color: #ffffff;
+      background: rgba(255, 255, 255, 0.08);
+    }
+
+    .pill-btn.active {
+      color: #ffffff;
+      background: rgba(255, 255, 255, 0.14);
+      border-color: rgba(255, 255, 255, 0.2);
+    }
+
+    .pill-btn.primary {
+      background: #ffffff;
+      color: #05070d;
+      font-weight: 600;
+      padding: 6px 14px;
+    }
+
+    .pill-btn.primary:hover {
+      background: #e2eeff;
+    }
+
+    .pill-btn.rec.recording {
+      background: rgba(239, 68, 68, 0.22);
+      border-color: rgba(248, 113, 113, 0.5);
+      color: #fecaca;
+    }
+
+    /* 极简开场幕布（背后 WebGL 实时渲染已经开启） */
+    #intro {
+      position: absolute;
+      inset: 0;
+      z-index: 20;
+      display: flex;
+      flex-direction: column;
+      align-items: center;
+      justify-content: center;
+      background: radial-gradient(circle at 50% 50%, rgba(2, 3, 8, 0.25) 0%, rgba(2, 3, 8, 0.78) 100%);
+      transition: opacity 0.8s cubic-bezier(0.22, 1, 0.36, 1), visibility 0.8s ease;
+      cursor: pointer;
+      text-align: center;
+      padding: 24px;
+    }
+
+    #intro.gone {
+      opacity: 0;
+      visibility: hidden;
+      pointer-events: none;
+    }
+
+    .intro-kicker {
+      font-size: 10px;
+      letter-spacing: 5px;
+      text-transform: uppercase;
+      color: rgba(255, 255, 255, 0.52);
+      margin-bottom: 14px;
+    }
+
+    .intro-title {
+      font-size: clamp(36px, 7vw, 68px);
+      font-weight: 300;
+      letter-spacing: 18px;
+      padding-left: 18px;
+      color: #ffffff;
+      text-shadow: 0 0 40px rgba(255, 255, 255, 0.22);
+      margin-bottom: 18px;
+    }
+
+    .intro-sub {
+      font-size: 13px;
+      font-weight: 400;
+      letter-spacing: 2px;
+      color: rgba(226, 236, 255, 0.68);
+      margin-bottom: 34px;
+    }
+
+    .intro-actions {
+      display: flex;
+      gap: 12px;
+      flex-wrap: wrap;
+      justify-content: center;
+    }
+
+    .intro-btn {
+      padding: 11px 26px;
+      border-radius: 999px;
+      font-size: 12.5px;
+      letter-spacing: 1.5px;
+      cursor: pointer;
+      transition: all 0.25s ease;
+    }
+
+    .intro-btn.solid {
+      background: rgba(255, 255, 255, 0.94);
+      color: #04050a;
+      border: 1px solid #ffffff;
+      font-weight: 600;
+    }
+
+    .intro-btn.solid:hover {
+      transform: scale(1.04);
+      box-shadow: 0 0 32px rgba(255, 255, 255, 0.35);
+    }
+
+    .intro-btn.ghost {
+      background: rgba(255, 255, 255, 0.05);
+      color: rgba(255, 255, 255, 0.88);
+      border: 1px solid rgba(255, 255, 255, 0.22);
+      backdrop-filter: blur(12px);
+    }
+
+    .intro-btn.ghost:hover {
+      background: rgba(255, 255, 255, 0.14);
+      border-color: rgba(255, 255, 255, 0.45);
+    }
+
+    .intro-keys {
+      position: absolute;
+      bottom: 28px;
+      font-size: 11px;
+      letter-spacing: 1.4px;
+      color: rgba(255, 255, 255, 0.42);
+      display: flex;
+      gap: 18px;
+      flex-wrap: wrap;
+      justify-content: center;
+    }
+
+    /* 拖拽音频遮罩 */
+    #dropzone {
+      position: absolute;
+      inset: 16px;
+      z-index: 30;
+      border-radius: 22px;
+      border: 1px dashed rgba(255, 255, 255, 0.45);
+      background: rgba(3, 5, 12, 0.76);
+      backdrop-filter: blur(16px);
+      display: flex;
+      flex-direction: column;
+      align-items: center;
+      justify-content: center;
+      gap: 10px;
+      opacity: 0;
+      pointer-events: none;
+      transition: opacity 0.2s ease;
+    }
+
+    #dropzone.active { opacity: 1; }
+    #dropzone span { font-size: 15px; letter-spacing: 3px; color: #fff; }
+    #dropzone small { font-size: 11px; letter-spacing: 1.5px; color: var(--muted); }
+
+    /* 极简提示 */
+    #toast {
+      position: absolute;
+      top: 72px;
+      left: 50%;
+      transform: translateX(-50%) translateY(-6px);
+      z-index: 25;
+      padding: 6px 16px;
+      border-radius: 999px;
+      background: rgba(12, 14, 22, 0.72);
+      border: 1px solid rgba(255, 255, 255, 0.16);
+      backdrop-filter: blur(12px);
+      color: rgba(255, 255, 255, 0.88);
+      font-size: 11px;
+      letter-spacing: 1.6px;
+      opacity: 0;
+      pointer-events: none;
+      transition: all 0.3s ease;
+    }
+
+    #toast.show {
+      opacity: 1;
+      transform: translateX(-50%) translateY(0);
+    }
+
+    input[type="file"] { display: none; }
+  </style>
+
+  <!-- Three.js r160 官方 ES Module -->
+  <script type="importmap">
+    {
+      "imports": {
+        "three": "https://cdn.jsdelivr.net/npm/three@0.160.0/build/three.module.js",
+        "three/addons/": "https://cdn.jsdelivr.net/npm/three@0.160.0/examples/jsm/"
+      }
+    }
+  </script>
+</head>
+<body>
+  <div id="viewport">
+    <div id="stage">
+      <div id="webgl-mount"></div>
+
+      <!-- 极简美术馆角标 -->
+      <div class="corner-meta">
+        <div class="brand-mark">
+          <div class="brand-title">AETHER // 01</div>
+          <div class="brand-sub" id="track-caption">DEEP AMBIENT PULSE · 65,536 GPU PARTICLES</div>
+        </div>
+        <div class="right-meta">
+          <div class="rec-pill" id="rec-pill"><span class="rec-dot"></span><span id="rec-time">00:00</span></div>
+          <div class="scene-tag" id="scene-caption">OBSIDIAN MERCURY</div>
+        </div>
+      </div>
+
+      <!-- 悬浮磨砂控制胶囊（静止自动隐藏） -->
+      <div class="dock" id="dock">
+        <button class="pill-btn primary" id="btn-play">▶ 播放</button>
+        <button class="pill-btn" id="btn-upload">导入音乐</button>
+        <button class="pill-btn" id="btn-mic">拾音</button>
+        <input type="file" id="file-input" accept="audio/*" />
+
+        <div class="dock-sep"></div>
+
+        <button class="pill-btn active" data-scene="0">液态超体</button>
+        <button class="pill-btn" data-scene="1">流体星云</button>
+        <button class="pill-btn" data-scene="2">引力奇点</button>
+        <button class="pill-btn" data-scene="3">声波地形</button>
+
+        <div class="dock-sep"></div>
+
+        <button class="pill-btn" id="btn-palette">色调</button>
+        <button class="pill-btn" id="btn-auto">巡演</button>
+        <button class="pill-btn" id="btn-portrait">9:16</button>
+        <button class="pill-btn rec" id="btn-record">⏺ 导出视频</button>
+        <button class="pill-btn" id="btn-pure" title="纯净无字模式 [H]">纯净</button>
+      </div>
+
+      <!-- 电影感开场层 -->
+      <div id="intro">
+        <div class="intro-kicker">WEBGL · GLSL SHADER · UNREAL BLOOM</div>
+        <div class="intro-title">AETHER</div>
+        <div class="intro-sub">液态虹彩超体 × 65,536 GPU 流体粒子声画装置</div>
+        <div class="intro-actions">
+          <button class="intro-btn solid" id="intro-play">启动内置氛围电音</button>
+          <button class="intro-btn ghost" id="intro-upload">导入我的 BGM (MP3/WAV)</button>
+        </div>
+        <div class="intro-keys">
+          <span>1-4 切换空间</span>
+          <span>C 切换色调</span>
+          <span>R 9:16 竖屏</span>
+          <span>H 极致纯净</span>
+          <span>拖拽旋转视角</span>
+        </div>
+      </div>
+
+      <div id="dropzone">
+        <span>松开加载音频</span>
+        <small>MP3 · WAV · FLAC · M4A</small>
+      </div>
+
+      <div id="toast"></div>
+    </div>
+  </div>
+
+  <script type="module">
+    import * as THREE from 'three';
+    import { OrbitControls } from 'three/addons/controls/OrbitControls.js';
+    import { EffectComposer } from 'three/addons/postprocessing/EffectComposer.js';
+    import { RenderPass } from 'three/addons/postprocessing/RenderPass.js';
+    import { UnrealBloomPass } from 'three/addons/postprocessing/UnrealBloomPass.js';
+    import { ShaderPass } from 'three/addons/postprocessing/ShaderPass.js';
+    import { OutputPass } from 'three/addons/postprocessing/OutputPass.js';
+
+    // =========================================================================
+    // 1. 高定艺术色调（拒绝廉价高饱和彩虹，采用电影/苹果发布会配色）
+    // =========================================================================
+    const PALETTES = [
+      {
+        name: '液态银蓝 // CHROMATIC SILVER',
+        a: new THREE.Color('#dbeafe'), // 液态银白
+        b: new THREE.Color('#38bdf8'), // 冰川电蓝
+        c: new THREE.Color('#4f46e5'), // 深邃靛紫
+        bloom: 0.78
+      },
+      {
+        name: '熔金日蚀 // SOLAR ECLIPSE',
+        a: new THREE.Color('#fff1d6'), // 灼热白金
+        b: new THREE.Color('#ff9a2e'), // 熔岩琥珀
+        c: new THREE.Color('#c81e1e'), // 暗影绯红
+        bloom: 0.88
+      },
+      {
+        name: '极光幻彩 // IRIDESCENT PEARL',
+        a: new THREE.Color('#e0f2fe'), // 珍珠白
+        b: new THREE.Color('#c084fc'), // 虹彩淡紫
+        c: new THREE.Color('#22d3ee'), // 极光青雾
+        bloom: 0.82
+      },
+      {
+        name: '极简黑白 // MONOLITH WHITE',
+        a: new THREE.Color('#ffffff'), // 纯白高光
+        b: new THREE.Color('#94a3b8'), // 钛金属灰
+        c: new THREE.Color('#334155'), // 深钢冷灰
+        bloom: 0.68
+      }
+    ];
+
+    const SCENES = [
+      { name: 'OBSIDIAN MERCURY', cam: new THREE.Vector3(0, 0.35, 5.4) },
+      { name: 'AETHER SILK NEBULA', cam: new THREE.Vector3(0, 0.6, 5.8) },
+      { name: 'EVENT HORIZON', cam: new THREE.Vector3(0, 1.45, 5.6) },
+      { name: 'CHRONO TOPOGRAPHY', cam: new THREE.Vector3(0, 2.55, 6.2) }
+    ];
+
+    // =========================================================================
+    // 2. DOM 元素与状态
+    // =========================================================================
+    const stage = document.getElementById('stage');
+    const mount = document.getElementById('webgl-mount');
+    const intro = document.getElementById('intro');
+    const dropzone = document.getElementById('dropzone');
+    const toastEl = document.getElementById('toast');
+    const trackCaption = document.getElementById('track-caption');
+    const sceneCaption = document.getElementById('scene-caption');
+    const recPill = document.getElementById('rec-pill');
+    const recTimeEl = document.getElementById('rec-time');
+
+    const btnPlay = document.getElementById('btn-play');
+    const btnUpload = document.getElementById('btn-upload');
+    const btnMic = document.getElementById('btn-mic');
+    const fileInput = document.getElementById('file-input');
+    const btnPalette = document.getElementById('btn-palette');
+    const btnAuto = document.getElementById('btn-auto');
+    const btnPortrait = document.getElementById('btn-portrait');
+    const btnRecord = document.getElementById('btn-record');
+    const btnPure = document.getElementById('btn-pure');
+    const sceneButtons = Array.from(document.querySelectorAll('[data-scene]'));
+
+    let currentScene = 0;
+    let currentPalette = 0;
+    let autoShowcase = false;
+    let autoClock = 0;
+    let pureMode = false;
+
+    const targetWeights = [1, 0, 0, 0];
+    const smoothWeights = [1, 0, 0, 0];
+
+    const smoothColorA = PALETTES[0].a.clone();
+    const smoothColorB = PALETTES[0].b.clone();
+    const smoothColorC = PALETTES[0].c.clone();
+
+    let toastTimer = null;
+    function toast(msg) {
+      toastEl.textContent = msg;
+      toastEl.classList.add('show');
+      clearTimeout(toastTimer);
+      toastTimer = setTimeout(() => toastEl.classList.remove('show'), 2000);
+    }
+
+    // 鼠标静止 3 秒自动隐藏底部控制胶囊（录屏丝滑无遮挡）
+    let idleTimer = null;
+    function wakeUI() {
+      if (pureMode) return;
+      document.body.classList.remove('ui-hidden');
+      clearTimeout(idleTimer);
+      idleTimer = setTimeout(() => {
+        if (intro.classList.contains('gone')) {
+          document.body.classList.add('ui-hidden');
+        }
+      }, 3000);
+    }
+    window.addEventListener('pointermove', wakeUI);
+    window.addEventListener('pointerdown', wakeUI);
+
+    // =========================================================================
+    // 3. 电影级氛围电音引擎（Afterlife / Anyma Melodic Techno 质感）
+    //    + 本地 MP3/WAV 无损解码 + 无啸叫麦克风拾音 + 内置高清视频导出
+    // =========================================================================
+    let audioCtx = null;
+    let analyser = null;
+    let masterGain = null;
+    let recordDest = null;
+    let reverbNode = null;
+    let freqData = null;
+
+    let audioMode = 'synth'; // 'synth' | 'file' | 'mic'
+    let isPlaying = false;
+    let audioEl = null;
+    let fileNode = null;
+    let fileURL = null;
+    let micStream = null;
+    let micNode = null;
+
+    const seq = {
+      bpm: 122,
+      step: 0,
+      nextTime: 0,
+      timer: null,
+      noiseBuf: null
+    };
+
+    function createImpulseResponse(ctx, seconds = 2.8, decay = 2.6) {
+      const length = Math.floor(ctx.sampleRate * seconds);
+      const impulse = ctx.createBuffer(2, length, ctx.sampleRate);
+      for (let ch = 0; ch < 2; ch++) {
+        const data = impulse.getChannelData(ch);
+        for (let i = 0; i < length; i++) {
+          data[i] = (Math.random() * 2 - 1) * Math.pow(1 - i / length, decay);
+        }
+      }
+      return impulse;
+    }
+
+    function initAudio() {
+      if (!audioCtx) {
+        const AC = window.AudioContext || window.webkitAudioContext;
+        audioCtx = new AC();
+
+        const comp = audioCtx.createDynamicsCompressor();
+        comp.threshold.value = -10;
+        comp.knee.value = 20;
+        comp.ratio.value = 5;
+        comp.attack.value = 0.005;
+        comp.release.value = 0.2;
+
+        masterGain = audioCtx.createGain();
+        masterGain.gain.value = 0.85;
+
+        analyser = audioCtx.createAnalyser();
+        analyser.fftSize = 1024;
+        analyser.smoothingTimeConstant = 0.82;
+
+        recordDest = audioCtx.createMediaStreamDestination();
+
+        // 并行路由：analyser 是末端分析节点，麦克风直连它绝不啸叫
+        masterGain.connect(comp);
+        comp.connect(analyser);
+        comp.connect(audioCtx.destination);
+        comp.connect(recordDest);
+
+        // 巨大影院感混响发送总线
+        reverbNode = audioCtx.createConvolver();
+        reverbNode.buffer = createImpulseResponse(audioCtx, 3.0, 2.8);
+        const revGain = audioCtx.createGain();
+        revGain.gain.value = 0.38;
+        reverbNode.connect(revGain);
+        revGain.connect(masterGain);
+
+        // 白噪音（丝滑高频 hihat）
+        const nLen = audioCtx.sampleRate * 0.4;
+        seq.noiseBuf = audioCtx.createBuffer(1, nLen, audioCtx.sampleRate);
+        const nd = seq.noiseBuf.getChannelData(0);
+        for (let i = 0; i < nLen; i++) nd[i] = Math.random() * 2 - 1;
+
+        freqData = new Uint8Array(analyser.frequencyBinCount);
+      }
+      if (audioCtx.state === 'suspended') audioCtx.resume();
+    }
+
+    // 深沉模拟 Techno 底鼓
+    function playDeepKick(t) {
+      const osc = audioCtx.createOscillator();
+      const gain = audioCtx.createGain();
+      osc.type = 'sine';
+      osc.frequency.setValueAtTime(118, t);
+      osc.frequency.exponentialRampToValueAtTime(42, t + 0.07);
+      osc.frequency.exponentialRampToValueAtTime(34, t + 0.42);
+
+      gain.gain.setValueAtTime(1.05, t);
+      gain.gain.exponentialRampToValueAtTime(0.001, t + 0.46);
+
+      osc.connect(gain);
+      gain.connect(masterGain);
+      osc.start(t);
+      osc.stop(t + 0.48);
+    }
+
+    // 柔和脉冲 Sub-Bass 滚动低音
+    function playRollingSub(t, midi, dur = 0.17) {
+      const f = 440 * Math.pow(2, (midi - 69) / 12);
+      const o1 = audioCtx.createOscillator();
+      const o2 = audioCtx.createOscillator();
+      o1.type = 'sawtooth';
+      o2.type = 'triangle';
+      o1.frequency.setValueAtTime(f, t);
+      o2.frequency.setValueAtTime(f * 0.5, t);
+
+      const flt = audioCtx.createBiquadFilter();
+      flt.type = 'lowpass';
+      flt.Q.value = 3.2;
+      flt.frequency.setValueAtTime(720, t);
+      flt.frequency.exponentialRampToValueAtTime(140, t + dur);
+
+      const g = audioCtx.createGain();
+      g.gain.setValueAtTime(0.001, t);
+      g.gain.linearRampToValueAtTime(0.26, t + 0.012);
+      g.gain.exponentialRampToValueAtTime(0.001, t + dur + 0.04);
+
+      o1.connect(flt);
+      o2.connect(flt);
+      flt.connect(g);
+      g.connect(masterGain);
+
+      o1.start(t); o2.start(t);
+      o1.stop(t + dur + 0.06); o2.stop(t + dur + 0.06);
+    }
+
+    // 空灵史诗感宽广 Pad 铺底
+    function playCinemaPad(t, midis, dur = 2.0) {
+      midis.forEach((m) => {
+        const f = 440 * Math.pow(2, (m - 69) / 12);
+        const o1 = audioCtx.createOscillator();
+        const o2 = audioCtx.createOscillator();
+        o1.type = 'sawtooth';
+        o2.type = 'sawtooth';
+        o1.frequency.setValueAtTime(f * 0.996, t);
+        o2.frequency.setValueAtTime(f * 1.004, t);
+
+        const flt = audioCtx.createBiquadFilter();
+        flt.type = 'lowpass';
+        flt.frequency.setValueAtTime(360, t);
+        flt.frequency.linearRampToValueAtTime(1450, t + dur * 0.55);
+        flt.frequency.exponentialRampToValueAtTime(420, t + dur);
+
+        const g = audioCtx.createGain();
+        g.gain.setValueAtTime(0.001, t);
+        g.gain.linearRampToValueAtTime(0.055, t + dur * 0.35);
+        g.gain.exponentialRampToValueAtTime(0.001, t + dur);
+
+        o1.connect(flt); o2.connect(flt);
+        flt.connect(g);
+        g.connect(masterGain);
+        g.connect(reverbNode);
+
+        o1.start(t); o2.start(t);
+        o1.stop(t + dur + 0.05); o2.stop(t + dur + 0.05);
+      });
+    }
+
+    // 水晶质感空灵 Pluck（送入大混响）
+    function playGlassPluck(t, midi) {
+      const f = 440 * Math.pow(2, (midi - 69) / 12);
+      const o = audioCtx.createOscillator();
+      o.type = 'sine';
+      o.frequency.setValueAtTime(f, t);
+
+      const oHarm = audioCtx.createOscillator();
+      oHarm.type = 'triangle';
+      oHarm.frequency.setValueAtTime(f * 2.0, t);
+
+      const g = audioCtx.createGain();
+      g.gain.setValueAtTime(0.001, t);
+      g.gain.linearRampToValueAtTime(0.11, t + 0.006);
+      g.gain.exponentialRampToValueAtTime(0.001, t + 0.36);
+
+      const gH = audioCtx.createGain();
+      gH.gain.setValueAtTime(0.045, t);
+      gH.gain.exponentialRampToValueAtTime(0.001, t + 0.14);
+
+      o.connect(g);
+      oHarm.connect(gH);
+      gH.connect(g);
+      g.connect(masterGain);
+      g.connect(reverbNode);
+
+      o.start(t); oHarm.start(t);
+      o.stop(t + 0.4); oHarm.stop(t + 0.2);
+    }
+
+    // 丝滑高频沙锤/踩镲
+    function playCrispHat(t, accent) {
+      const src = audioCtx.createBufferSource();
+      src.buffer = seq.noiseBuf;
+      const hp = audioCtx.createBiquadFilter();
+      hp.type = 'highpass';
+      hp.frequency.setValueAtTime(8800, t);
+
+      const g = audioCtx.createGain();
+      g.gain.setValueAtTime(accent ? 0.14 : 0.055, t);
+      g.gain.exponentialRampToValueAtTime(0.001, t + (accent ? 0.08 : 0.035));
+
+      src.connect(hp);
+      hp.connect(g);
+      g.connect(masterGain);
+      src.start(t);
+      src.stop(t + 0.1);
+    }
+
+    // C Minor 电影级暗黑进行：Cm9 -> Abmaj7 -> Fm9 -> G7sus4
+    const PROG_BASS = [36, 36, 32, 32, 29, 29, 31, 31];
+    const PROG_CHORDS = [
+      [48, 55, 58, 62, 63], // Cm9
+      [44, 51, 55, 60, 63], // Abmaj7
+      [41, 48, 51, 55, 58], // Fm9
+      [43, 50, 53, 55, 60]  // G7sus4
+    ];
+    const PLUCK_NOTES = [72, 75, 79, 82, 74, 79, 75, 84, 72, 75, 80, 79, 74, 77, 75, 72];
+
+    function scheduleStep(step, t) {
+      const barStep = step % 16;
+      const chordIdx = Math.floor((step % 64) / 16);
+      const root = PROG_BASS[Math.floor((step % 64) / 8)];
+
+      // 四拍沉稳底鼓
+      if (barStep % 4 === 0) playDeepKick(t);
+
+      // 每小节开头触发史诗 Pad
+      if (barStep === 0) {
+        playCinemaPad(t, PROG_CHORDS[chordIdx], (60 / seq.bpm) * 4.2);
+      }
+
+      // 反拍滚动 Sub-Bass
+      if (barStep % 4 === 2 || barStep % 4 === 3) {
+        playRollingSub(t, root, 0.16);
+      }
+
+      // 细腻高频律动
+      if (barStep % 2 === 0) {
+        playCrispHat(t, barStep % 4 === 2);
+      }
+
+      // 空间水晶琶音
+      if ([0, 3, 6, 10, 12, 14].includes(barStep)) {
+        playGlassPluck(t, PLUCK_NOTES[(step + chordIdx * 3) % PLUCK_NOTES.length]);
+      }
+    }
+
+    function synthLoop() {
+      const stepDur = (60 / seq.bpm) / 4;
+      while (seq.nextTime < audioCtx.currentTime + 0.14) {
+        scheduleStep(seq.step, seq.nextTime);
+        seq.nextTime += stepDur;
+        seq.step = (seq.step + 1) % 64;
+      }
+    }
+
+    function stopExternalAudio() {
+      if (audioEl && !audioEl.paused) audioEl.pause();
+      if (micStream) {
+        micStream.getTracks().forEach(t => t.stop());
+        micStream = null;
+      }
+      if (micNode) {
+        try { micNode.disconnect(); } catch (e) {}
+        micNode = null;
+      }
+    }
+
+    function startSynth() {
+      stopExternalAudio();
+      initAudio();
+      audioMode = 'synth';
+      isPlaying = true;
+      seq.nextTime = audioCtx.currentTime + 0.05;
+      clearInterval(seq.timer);
+      seq.timer = setInterval(synthLoop, 25);
+      trackCaption.textContent = 'AETHER AMBIENT TECHNO · 122 BPM · 65,536 PARTICLES';
+      btnPlay.textContent = '⏸ 暂停';
+      btnMic.classList.remove('active');
+    }
+
+    function loadLocalFile(file) {
+      if (!file) return;
+      clearInterval(seq.timer);
+      stopExternalAudio();
+      initAudio();
+
+      if (fileURL) URL.revokeObjectURL(fileURL);
+      fileURL = URL.createObjectURL(file);
+
+      if (!audioEl) {
+        audioEl = new Audio();
+        audioEl.crossOrigin = 'anonymous';
+        audioEl.loop = true;
+        fileNode = audioCtx.createMediaElementSource(audioEl);
+        fileNode.connect(masterGain);
+      }
+      audioEl.src = fileURL;
+      audioEl.play().then(() => {
+        audioMode = 'file';
+        isPlaying = true;
+        intro.classList.add('gone');
+        const clean = file.name.replace(/\.[^/.]+$/, '');
+        trackCaption.textContent = `${clean.toUpperCase()} · LIVE FFT`;
+        btnPlay.textContent = '⏸ 暂停';
+        btnMic.classList.remove('active');
+        toast(`已加载：${clean}`);
+        wakeUI();
+      }).catch(() => toast('音频解码失败，请更换 MP3/WAV'));
+    }
+
+    async function toggleMic() {
+      if (audioMode === 'mic' && isPlaying) {
+        stopExternalAudio();
+        isPlaying = false;
+        btnMic.classList.remove('active');
+        btnPlay.textContent = '▶ 播放';
+        toast('已关闭拾音');
+        return;
+      }
+      try {
+        clearInterval(seq.timer);
+        stopExternalAudio();
+        initAudio();
+        micStream = await navigator.mediaDevices.getUserMedia({ audio: true });
+        micNode = audioCtx.createMediaStreamSource(micStream);
+        micNode.connect(analyser);
+        audioMode = 'mic';
+        isPlaying = true;
+        intro.classList.add('gone');
+        trackCaption.textContent = 'LIVE MICROPHONE · ACOUSTIC REACTIVE';
+        btnMic.classList.add('active');
+        btnPlay.textContent = '⏸ 暂停';
+        toast('实时麦克风拾音已开启');
+      } catch (e) {
+        toast('麦克风权限未授权');
+      }
+    }
+
+    function togglePlay() {
+      initAudio();
+      intro.classList.add('gone');
+      if (audioMode === 'synth') {
+        if (isPlaying) {
+          clearInterval(seq.timer);
+          isPlaying = false;
+          btnPlay.textContent = '▶ 播放';
+        } else {
+          startSynth();
+        }
+      } else if (audioMode === 'file' && audioEl) {
+        if (audioEl.paused) {
+          audioEl.play();
+          isPlaying = true;
+          btnPlay.textContent = '⏸ 暂停';
+        } else {
+          audioEl.pause();
+          isPlaying = false;
+          btnPlay.textContent = '▶ 播放';
+        }
+      } else {
+        startSynth();
+      }
+      wakeUI();
+    }
+
+    // =========================================================================
+    // 4. Three.js WebGL 场景 + 电影级后期管道（UnrealBloomPass + Film Shader）
+    // =========================================================================
+    const renderer = new THREE.WebGLRenderer({
+      antialias: false, // 交给后期管线与高 DPR 处理，性能翻倍
+      powerPreference: 'high-performance',
+      preserveDrawingBuffer: true
+    });
+    renderer.setPixelRatio(Math.min(window.devicePixelRatio || 1, 2));
+    renderer.toneMapping = THREE.ACESFilmicToneMapping;
+    renderer.toneMappingExposure = 1.08;
+    mount.appendChild(renderer.domElement);
+
+    const scene = new THREE.Scene();
+    scene.background = new THREE.Color('#020205');
+
+    const camera = new THREE.PerspectiveCamera(44, 1, 0.1, 100);
+    camera.position.copy(SCENES[0].cam);
+
+    const controls = new OrbitControls(camera, renderer.domElement);
+    controls.enableDamping = true;
+    controls.dampingFactor = 0.045;
+    controls.enablePan = false;
+    controls.minDistance = 2.8;
+    controls.maxDistance = 12.0;
+    controls.autoRotate = true;
+    controls.autoRotateSpeed = 0.55;
+
+    // 后期渲染管道
+    const composer = new EffectComposer(renderer);
+    const renderPass = new RenderPass(scene, camera);
+    composer.addPass(renderPass);
+
+    const bloomPass = new UnrealBloomPass(
+      new THREE.Vector2(window.innerWidth, window.innerHeight),
+      0.78, // strength
+      0.62, // radius
+      0.22  // threshold（只对高光边缘和能量核心泛光，暗部深邃干净）
+    );
+    composer.addPass(bloomPass);
+
+    // 自定义电影光学后期（微弱胶片颗粒 + 鼓点径向色差 + 光学暗角）
+    const CinemaPostShader = {
+      uniforms: {
+        tDiffuse: { value: null },
+        uTime: { value: 0 },
+        uAberration: { value: 0.0012 }
+      },
+      vertexShader: /* glsl */`
+        varying vec2 vUv;
+        void main() {
+          vUv = uv;
+          gl_Position = projectionMatrix * modelViewMatrix * vec4(position, 1.0);
+        }
+      `,
+      fragmentShader: /* glsl */`
+        uniform sampler2D tDiffuse;
+        uniform float uTime;
+        uniform float uAberration;
+        varying vec2 vUv;
+
+        float hash(vec2 p) {
+          return fract(sin(dot(p, vec2(127.1, 311.7))) * 43758.5453123);
+        }
+
+        void main() {
+          vec2 dir = vUv - 0.5;
+          float dist = length(dir);
+          vec2 offset = dir * dist * uAberration;
+
+          float r = texture2D(tDiffuse, vUv + offset).r;
+          float g = texture2D(tDiffuse, vUv).g;
+          float b = texture2D(tDiffuse, vUv - offset).b;
+          vec3 col = vec3(r, g, b);
+
+          // 35mm 精细电影颗粒（消除暗部色带，抖音压缩后依然极度高级）
+          float grain = (hash(vUv * 800.0 + fract(uTime * 17.0)) - 0.5) * 0.028;
+          col += grain;
+
+          // 柔和镜头暗角
+          float vig = smoothstep(0.95, 0.28, dist);
+          col *= mix(0.62, 1.0, vig);
+
+          gl_FragColor = vec4(col, 1.0);
+        }
+      `
+    };
+    const cinemaPass = new ShaderPass(CinemaPostShader);
+    composer.addPass(cinemaPass);
+
+    const outputPass = new OutputPass();
+    composer.addPass(outputPass);
+
+    // =========================================================================
+    // 5. GLSL 公共 3D Simplex Noise & Curl Noise 库
+    // =========================================================================
+    const GLSL_NOISE = /* glsl */`
+      vec3 mod289(vec3 x) { return x - floor(x * (1.0 / 289.0)) * 289.0; }
+      vec4 mod289(vec4 x) { return x - floor(x * (1.0 / 289.0)) * 289.0; }
+      vec4 permute(vec4 x) { return mod289(((x * 34.0) + 1.0) * x); }
+      vec4 taylorInvSqrt(vec4 r) { return 1.79284291400159 - 0.85373472095314 * r; }
+
+      float snoise(vec3 v) {
+        const vec2 C = vec2(1.0 / 6.0, 1.0 / 3.0);
+        const vec4 D = vec4(0.0, 0.5, 1.0, 2.0);
+
+        vec3 i  = floor(v + dot(v, C.yyy));
+        vec3 x0 = v - i + dot(i, C.xxx);
+
+        vec3 g = step(x0.yzx, x0.xyz);
+        vec3 l = 1.0 - g;
+        vec3 i1 = min(g.xyz, l.zxy);
+        vec3 i2 = max(g.xyz, l.zxy);
+
+        vec3 x1 = x0 - i1 + C.xxx;
+        vec3 x2 = x0 - i2 + C.yyy;
+        vec3 x3 = x0 - D.yyy;
+
+        i = mod289(i);
+        vec4 p = permute(permute(permute(
+                  i.z + vec4(0.0, i1.z, i2.z, 1.0))
+                + i.y + vec4(0.0, i1.y, i2.y, 1.0))
+                + i.x + vec4(0.0, i1.x, i2.x, 1.0));
+
+        float n_ = 0.142857142857;
+        vec3 ns = n_ * D.wyz - D.xzx;
+
+        vec4 j = p - 49.0 * floor(p * ns.z * ns.z);
+        vec4 x_ = floor(j * ns.z);
+        vec4 y_ = floor(j - 7.0 * x_);
+
+        vec4 x = x_ * ns.x + ns.yyyy;
+        vec4 y = y_ * ns.x + ns.yyyy;
+        vec4 h = 1.0 - abs(x) - abs(y);
+
+        vec4 b0 = vec4(x.xy, y.xy);
+        vec4 b1 = vec4(x.zw, y.zw);
+
+        vec4 s0 = floor(b0) * 2.0 + 1.0;
+        vec4 s1 = floor(b1) * 2.0 + 1.0;
+        vec4 sh = -step(h, vec4(0.0));
+
+        vec4 a0 = b0.xzyw + s0.xzyw * sh.xxyy;
+        vec4 a1 = b1.xzyw + s1.xzyw * sh.zzww;
+
+        vec3 p0 = vec3(a0.xy, h.x);
+        vec3 p1 = vec3(a0.zw, h.y);
+        vec3 p2 = vec3(a1.xy, h.z);
+        vec3 p3 = vec3(a1.zw, h.w);
+
+        vec4 norm = taylorInvSqrt(vec4(dot(p0,p0), dot(p1,p1), dot(p2,p2), dot(p3,p3)));
+        p0 *= norm.x; p1 *= norm.y; p2 *= norm.z; p3 *= norm.w;
+
+        vec4 m = max(0.6 - vec4(dot(x0,x0), dot(x1,x1), dot(x2,x2), dot(x3,x3)), 0.0);
+        m = m * m;
+        return 42.0 * dot(m * m, vec4(dot(p0,x0), dot(p1,x1), dot(p2,x2), dot(p3,x3)));
+      }
+
+      // 3D 无散度旋度噪声（制造真实流体丝绸缠绕感的核心算法）
+      vec3 curlNoise(vec3 p) {
+        const float e = 0.12;
+        float n1 = snoise(vec3(p.x, p.y + e, p.z));
+        float n2 = snoise(vec3(p.x, p.y - e, p.z));
+        float n3 = snoise(vec3(p.x, p.y, p.z + e));
+        float n4 = snoise(vec3(p.x, p.y, p.z - e));
+        float n5 = snoise(vec3(p.x + e, p.y, p.z));
+        float n6 = snoise(vec3(p.x - e, p.y, p.z));
+
+        float x = (n1 - n2) - (n3 - n4);
+        float y = (n3 - n4) - (n5 - n6);
+        float z = (n5 - n6) - (n1 - n2);
+        return normalize(vec3(x, y, z) + 1e-5);
+      }
+    `;
+
+    // =========================================================================
+    // 6. 核心资产 A：高精度 GLSL 液态虹彩金属超体 + 引力奇点事件视界
+    // =========================================================================
+    const mercuryGeo = new THREE.IcosahedronGeometry(1.32, 92);
+
+    const mercuryUniforms = {
+      uTime: { value: 0 },
+      uBass: { value: 0 },
+      uMid: { value: 0 },
+      uHigh: { value: 0 },
+      uBeat: { value: 0 },
+      uMercuryWeight: { value: 1.0 },
+      uBlackHoleWeight: { value: 0.0 },
+      uColorA: { value: smoothColorA },
+      uColorB: { value: smoothColorB },
+      uColorC: { value: smoothColorC }
+    };
+
+    const mercuryMat = new THREE.ShaderMaterial({
+      uniforms: mercuryUniforms,
+      transparent: true,
+      vertexShader: /* glsl */`
+        uniform float uTime;
+        uniform float uBass;
+        uniform float uMid;
+        uniform float uHigh;
+        uniform float uBeat;
+        uniform float uMercuryWeight;
+        uniform float uBlackHoleWeight;
+
+        varying vec3 vNormal;
+        varying vec3 vViewPos;
+        varying float vDisp;
+        varying float vEdge;
+
+        ${GLSL_NOISE}
+
+        float getDisplacement(vec3 p) {
+          float t = uTime * 0.42;
+          // 两层有机流体噪声叠加：慢涌大波 + 随低音爆发的铁磁液尖刺
+          float n1 = snoise(p * (1.25 + uMid * 0.45) + vec3(t, -t * 0.6, t * 0.8));
+          float n2 = snoise(p * 2.85 - vec3(t * 1.4, t * 1.1, -t * 0.9));
+          float spike = pow(abs(n1), 1.45) * sign(n1);
+          float amp = (0.14 + uBass * 0.42 + uBeat * 0.28) * uMercuryWeight;
+          return (spike * 0.72 + n2 * (0.28 + uHigh * 0.35)) * amp;
+        }
+
+        void main() {
+          vec3 baseDir = normalize(position);
+          float coreScale = mix(0.001, 1.0, clamp(uMercuryWeight + uBlackHoleWeight * 0.62, 0.0, 1.0));
+
+          float d0 = getDisplacement(baseDir);
+          vec3 displaced = position * coreScale + baseDir * d0;
+
+          // 切线空间有限差分重构精确法线（液态金属高光锐利的秘密！）
+          vec3 up = abs(baseDir.y) < 0.99 ? vec3(0.0, 1.0, 0.0) : vec3(1.0, 0.0, 0.0);
+          vec3 tangent = normalize(cross(up, baseDir));
+          vec3 bitangent = normalize(cross(baseDir, tangent));
+
+          float eps = 0.02;
+          vec3 nDir1 = normalize(baseDir + tangent * eps);
+          vec3 nDir2 = normalize(baseDir + bitangent * eps);
+          vec3 p1 = nDir1 * (1.32 * coreScale + getDisplacement(nDir1));
+          vec3 p2 = nDir2 * (1.32 * coreScale + getDisplacement(nDir2));
+          vec3 calcNormal = normalize(cross(p1 - displaced, p2 - displaced));
+          if (dot(calcNormal, baseDir) < 0.0) calcNormal = -calcNormal;
+
+          vDisp = d0;
+          vNormal = normalize(normalMatrix * calcNormal);
+          vec4 mvPos = modelViewMatrix * vec4(displaced, 1.0);
+          vViewPos = -mvPos.xyz;
+          gl_Position = projectionMatrix * mvPos;
+        }
+      `,
+      fragmentShader: /* glsl */`
+        uniform float uTime;
+        uniform float uBass;
+        uniform float uBeat;
+        uniform float uMercuryWeight;
+        uniform float uBlackHoleWeight;
+        uniform vec3 uColorA;
+        uniform vec3 uColorB;
+        uniform vec3 uColorC;
+
+        varying vec3 vNormal;
+        varying vec3 vViewPos;
+        varying float vDisp;
+
+        void main() {
+          float visibility = clamp(uMercuryWeight + uBlackHoleWeight, 0.0, 1.0);
+          if (visibility < 0.01) discard;
+
+          vec3 N = normalize(vNormal);
+          vec3 V = normalize(vViewPos);
+          float NdotV = clamp(dot(N, V), 0.0, 1.0);
+          float fresnel = pow(1.0 - NdotV, 3.2);
+
+          // 影棚级三点金属反射光照（模拟苹果产品片高反差冷暖柔光箱）
+          vec3 L1 = normalize(vec3(2.4, 3.2, 2.8));
+          vec3 L2 = normalize(vec3(-3.0, -1.2, 1.5));
+          vec3 L3 = normalize(vec3(0.2, 2.5, -3.2));
+
+          vec3 H1 = normalize(L1 + V);
+          vec3 H2 = normalize(L2 + V);
+          vec3 H3 = normalize(L3 + V);
+
+          float spec1 = pow(max(dot(N, H1), 0.0), 72.0);
+          float spec2 = pow(max(dot(N, H2), 0.0), 28.0);
+          float spec3 = pow(max(dot(N, H3), 0.0), 18.0);
+          float sheen = pow(max(dot(N, H1), 0.0), 8.0);
+
+          // 薄膜干涉虹彩着色（Thin-Film Iridescence）
+          float filmPhase = (1.0 - NdotV) * 3.8 + vDisp * 5.2 + uTime * 0.25;
+          vec3 irid = mix(uColorC, uColorB, 0.5 + 0.5 * sin(filmPhase));
+          irid = mix(irid, uColorA, 0.5 + 0.5 * cos(filmPhase * 1.35 + 1.2));
+
+          // 深黑曜石液态铬内核 + 虹彩菲涅尔轮廓 + 锐利金属镜面高光
+          vec3 mercuryCol = vec3(0.018, 0.022, 0.036);
+          mercuryCol += irid * (sheen * 0.35 + fresnel * (1.25 + uBass * 0.85));
+          mercuryCol += uColorA * spec1 * (2.4 + uBeat * 1.4);
+          mercuryCol += uColorB * spec2 * 1.15;
+          mercuryCol += uColorC * spec3 * 0.9;
+
+          // 低音峰顶发光能量脉络（触发选择性 UnrealBloom 泛光）
+          float ridgeGlow = smoothstep(0.12, 0.42, vDisp) * (0.45 + uBass * 1.4 + uBeat * 1.2);
+          mercuryCol += mix(uColorB, uColorA, 0.65) * ridgeGlow;
+
+          // 黑洞事件视界模式：绝对纯黑引力核 + 极细灼热光子环
+          float photonRing = pow(1.0 - NdotV, 7.5) * (3.2 + uBass * 2.2 + uBeat * 1.6);
+          vec3 bhCol = mix(uColorB, uColorA, 0.72) * photonRing;
+
+          vec3 finalCol = mercuryCol * uMercuryWeight + bhCol * uBlackHoleWeight;
+          gl_FragColor = vec4(finalCol, visibility);
+        }
+      `
+    });
+
+    const mercuryMesh = new THREE.Mesh(mercuryGeo, mercuryMat);
+    scene.add(mercuryMesh);
+
+    // =========================================================================
+    // 7. 核心资产 B：65,536 GPU 流体星云粒子系统（4 大形态实时平滑 Morph）
+    // =========================================================================
+    const COUNT = 65536;
+    const posHalo = new Float32Array(COUNT * 3);       // 场景 0：环绕超体的双层流体星环
+    const posSilk = new Float32Array(COUNT * 3);       // 场景 1：TouchDesigner 谐波丝绸星云
+    const posBlackHole = new Float32Array(COUNT * 3);  // 场景 2：星际穿越引力吸积盘 + 透镜光弧
+    const posTerrain = new Float32Array(COUNT * 3);    // 场景 3：256x256 无垠声波建筑地形
+    const aRandom = new Float32Array(COUNT * 3);
+
+    const GRID = 256; // 256 * 256 = 65,536
+
+    for (let i = 0; i < COUNT; i++) {
+      const i3 = i * 3;
+      const u = Math.random();
+      const v = Math.random();
+      const w = Math.random();
+
+      // --- 形态 0：液态超体外部的双重倾斜丝绸光环 + 深空尘埃 ---
+      if (i < COUNT * 0.72) {
+        const angle = u * Math.PI * 2;
+        const radius = 1.95 + Math.pow(v, 0.85) * 2.45;
+        const spread = (w - 0.5) * (0.28 + (radius - 1.95) * 0.14);
+        const tilt = (i % 2 === 0) ? 0.36 : -0.42;
+        const x = Math.cos(angle) * radius;
+        const z = Math.sin(angle) * radius;
+        posHalo[i3]     = x;
+        posHalo[i3 + 1] = spread * Math.cos(tilt) - z * Math.sin(tilt);
+        posHalo[i3 + 2] = spread * Math.sin(tilt) + z * Math.cos(tilt);
+      } else {
+        // 外层大尺度宇宙星尘包裹感
+        const theta = u * Math.PI * 2;
+        const phi = Math.acos(2 * v - 1);
+        const r = 2.6 + Math.pow(w, 0.5) * 4.5;
+        posHalo[i3]     = r * Math.sin(phi) * Math.cos(theta);
+        posHalo[i3 + 1] = r * Math.cos(phi);
+        posHalo[i3 + 2] = r * Math.sin(phi) * Math.sin(theta);
+      }
+
+      // --- 形态 1：AETHER SILK 65,536 粒子环形流体丝绸星云 ---
+      {
+        const t = u * Math.PI * 2;
+        const p = v * Math.PI * 2;
+        const majorR = 2.05 + Math.sin(t * 3.0) * 0.35;
+        const minorR = 0.55 + Math.pow(w, 0.65) * 0.95;
+        posSilk[i3]     = (majorR + minorR * Math.cos(p)) * Math.cos(t);
+        posSilk[i3 + 1] = minorR * Math.sin(p) * 1.15 + Math.sin(t * 2.0) * 0.45;
+        posSilk[i3 + 2] = (majorR + minorR * Math.cos(p)) * Math.sin(t);
+      }
+
+      // --- 形态 2：EVENT HORIZON 黑洞吸积盘 + 引力透镜上下光弧 ---
+      if (i < COUNT * 0.78) {
+        // 主水平吸积盘
+        const angle = u * Math.PI * 2;
+        const r = 1.05 + Math.pow(v, 1.65) * 3.45;
+        const thickness = (w - 0.5) * (0.08 + 0.14 / r);
+        posBlackHole[i3]     = Math.cos(angle) * r;
+        posBlackHole[i3 + 1] = thickness;
+        posBlackHole[i3 + 2] = Math.sin(angle) * r;
+      } else {
+        // 相对论引力透镜弯曲光弧（竖直方向包裹黑洞的发光环）
+        const angle = u * Math.PI * 2;
+        const r = 1.08 + Math.pow(v, 1.9) * 1.35;
+        const thick = (w - 0.5) * 0.16;
+        posBlackHole[i3]     = Math.cos(angle) * r;
+        posBlackHole[i3 + 1] = Math.sin(angle) * r;
+        posBlackHole[i3 + 2] = thick;
+      }
+
+      // --- 形态 3：CHRONO TOPOGRAPHY 256×256 建筑级声波地形矩阵 ---
+      {
+        const gx = (i % GRID) / (GRID - 1) - 0.5;
+        const gz = Math.floor(i / GRID) / (GRID - 1) - 0.5;
+        posTerrain[i3]     = gx * 11.5;
+        posTerrain[i3 + 1] = -0.75;
+        posTerrain[i3 + 2] = gz * 11.5;
+      }
+
+      aRandom[i3]     = Math.random();           // 随机种子
+      aRandom[i3 + 1] = 0.45 + Math.random() * 1.35; // 粒子微距大小差异
+      aRandom[i3 + 2] = Math.random();           // 色彩渐变权重
+    }
+
+    const particleGeo = new THREE.BufferGeometry();
+    particleGeo.setAttribute('position', new THREE.BufferAttribute(posHalo, 3));
+    particleGeo.setAttribute('aPosSilk', new THREE.BufferAttribute(posSilk, 3));
+    particleGeo.setAttribute('aPosBlackHole', new THREE.BufferAttribute(posBlackHole, 3));
+    particleGeo.setAttribute('aPosTerrain', new THREE.BufferAttribute(posTerrain, 3));
+    particleGeo.setAttribute('aRandom', new THREE.BufferAttribute(aRandom, 3));
+
+    const particleUniforms = {
+      uTime: { value: 0 },
+      uPixelRatio: { value: renderer.getPixelRatio() },
+      uBass: { value: 0 },
+      uMid: { value: 0 },
+      uHigh: { value: 0 },
+      uBeat: { value: 0 },
+      uW0: { value: 1.0 },
+      uW1: { value: 0.0 },
+      uW2: { value: 0.0 },
+      uW3: { value: 0.0 },
+      uColorA: { value: smoothColorA },
+      uColorB: { value: smoothColorB },
+      uColorC: { value: smoothColorC }
+    };
+
+    const particleMat = new THREE.ShaderMaterial({
+      uniforms: particleUniforms,
+      transparent: true,
+      depthWrite: false,
+      blending: THREE.AdditiveBlending,
+      vertexShader: /* glsl */`
+        attribute vec3 aPosSilk;
+        attribute vec3 aPosBlackHole;
+        attribute vec3 aPosTerrain;
+        attribute vec3 aRandom;
+
+        uniform float uTime;
+        uniform float uPixelRatio;
+        uniform float uBass;
+        uniform float uMid;
+        uniform float uHigh;
+        uniform float uBeat;
+        uniform float uW0;
+        uniform float uW1;
+        uniform float uW2;
+        uniform float uW3;
+
+        varying float vEnergy;
+        varying float vMix;
+        varying float vAlpha;
+
+        ${GLSL_NOISE}
+
+        void main() {
+          // 1. 形态 0：环绕超体的 Curl Noise 丝绸流场
+          vec3 p0 = position;
+          if (uW0 > 0.005) {
+            float ang = uTime * (0.14 + uMid * 0.12) * (0.6 + aRandom.x * 0.5);
+            float c = cos(ang); float s = sin(ang);
+            p0.xz = mat2(c, -s, s, c) * p0.xz;
+            vec3 flow = curlNoise(p0 * 0.42 + vec3(0.0, uTime * 0.18, 0.0));
+            p0 += flow * (0.18 + uBass * 0.58 + uBeat * 0.35);
+          }
+
+          // 2. 形态 1：65,536 粒子 TouchDesigner 流体丝绸星云
+          vec3 p1 = aPosSilk;
+          if (uW1 > 0.005) {
+            vec3 curl1 = curlNoise(p1 * 0.52 + vec3(uTime * 0.16, -uTime * 0.12, uTime * 0.14));
+            vec3 curl2 = curlNoise(p1 * 1.15 - vec3(uTime * 0.25));
+            float breathe = 1.0 + uBass * 0.32 + uBeat * 0.22;
+            p1 = p1 * breathe + curl1 * (0.48 + uMid * 0.72) + curl2 * (0.14 + uHigh * 0.35);
+          }
+
+          // 3. 形态 2：开普勒差速旋转黑洞吸积盘
+          vec3 p2 = aPosBlackHole;
+          if (uW2 > 0.005) {
+            float rad = length(p2.xz) + 0.01;
+            // 内圈转速极快，外圈庄严缓慢（真实天体物理开普勒定律）
+            float kepler = uTime * (1.25 + uBass * 0.9) / pow(rad, 1.15);
+            float c = cos(kepler); float s = sin(kepler);
+            p2.xz = mat2(c, -s, s, c) * p2.xz;
+            // 鼓点触发引力波纵波扰动
+            p2.y += sin(rad * 4.5 - uTime * 4.0) * (0.04 + uBass * 0.22);
+          }
+
+          // 4. 形态 3：无垠声波地形矩阵
+          vec3 p3 = aPosTerrain;
+          float terrainH = 0.0;
+          if (uW3 > 0.005) {
+            float d = length(p3.xz);
+            float ripple = sin(d * 1.85 - uTime * (2.6 + uBass * 2.5));
+            float ridge = snoise(vec3(p3.x * 0.38, p3.z * 0.38 - uTime * 0.35, uTime * 0.15));
+            float detail = snoise(vec3(p3.x * 1.1, p3.z * 1.1, uTime * 0.45));
+            terrainH = (ridge * 0.85 + ripple * 0.38) * (0.55 + uBass * 1.35 + uBeat * 0.6)
+                     + detail * (0.12 + uHigh * 0.45);
+            // 边缘自然淡入虚空
+            float falloff = smoothstep(6.2, 1.2, d);
+            p3.y += terrainH * falloff;
+          }
+
+          // 四大形态实时加权融合
+          vec3 pos = p0 * uW0 + p1 * uW1 + p2 * uW2 + p3 * uW3;
+
+          vec4 mvPosition = modelViewMatrix * vec4(pos, 1.0);
+          gl_Position = projectionMatrix * mvPosition;
+
+          // 粒子能量与景深衰减
+          float distFromCenter = length(pos);
+          vEnergy = clamp(uBass * 0.75 + uBeat * 0.6 + abs(terrainH) * 0.45 * uW3 + (1.4 / (distFromCenter + 0.8)) * 0.35, 0.0, 1.5);
+          vMix = clamp(aRandom.z * 0.65 + sin(distFromCenter * 0.8 - uTime * 0.6) * 0.25 + 0.15, 0.0, 1.0);
+
+          // 地形边缘雾化隐没，营造无限深空边界感
+          float edgeFade = mix(1.0, smoothstep(6.2, 2.2, length(p3.xz)), uW3);
+          vAlpha = edgeFade * clamp(0.16 + vEnergy * 0.32, 0.12, 0.82);
+
+          float baseSize = aRandom.y * (1.25 + uHigh * 0.65 + uBeat * 0.55);
+          gl_PointSize = clamp(baseSize * uPixelRatio * (11.0 / max(1.2, -mvPosition.z)), 0.75, 11.0);
+        }
+      `,
+      fragmentShader: /* glsl */`
+        uniform vec3 uColorA;
+        uniform vec3 uColorB;
+        uniform vec3 uColorC;
+
+        varying float vEnergy;
+        varying float vMix;
+        varying float vAlpha;
+
+        void main() {
+          vec2 uv = gl_PointCoord - 0.5;
+          float d2 = dot(uv, uv);
+          if (d2 > 0.25) discard;
+
+          // 光学高斯柔焦光点（65,536 颗叠加后形成丝绸雾面光感）
+          float glow = exp(-d2 * 24.0);
+
+          vec3 col = mix(uColorC, uColorB, smoothstep(0.0, 0.65, vMix));
+          col = mix(col, uColorA, smoothstep(0.45, 1.0, vMix + vEnergy * 0.35));
+
+          gl_FragColor = vec4(col * (0.9 + vEnergy * 0.6), glow * vAlpha);
+        }
+      `
+    });
+
+    const particleSystem = new THREE.Points(particleGeo, particleMat);
+    scene.add(particleSystem);
+
+    // =========================================================================
+    // 8. 自适应窗口 & 9:16 抖音竖屏无缝缩放
+    // =========================================================================
+    function resize() {
+      const rect = stage.getBoundingClientRect();
+      const w = Math.max(320, Math.floor(rect.width));
+      const h = Math.max(320, Math.floor(rect.height));
+      const pr = Math.min(window.devicePixelRatio || 1, 2);
+
+      camera.aspect = w / h;
+      camera.updateProjectionMatrix();
+
+      renderer.setPixelRatio(pr);
+      renderer.setSize(w, h, false);
+      composer.setPixelRatio(pr);
+      composer.setSize(w, h);
+      bloomPass.resolution.set(w, h);
+      particleUniforms.uPixelRatio.value = pr;
+    }
+
+    const ro = new ResizeObserver(resize);
+    ro.observe(stage);
+    window.addEventListener('resize', resize);
+    resize();
+
+    // =========================================================================
+    // 9. 一键高清录屏导出（60fps WebGL Canvas + 立体声音轨直出 WebM）
+    // =========================================================================
+    let recorder = null;
+    let recChunks = [];
+    let isRecording = false;
+    let recStart = 0;
+    let recClock = null;
+
+    function toggleRecord() {
+      if (isRecording) {
+        if (recorder && recorder.state !== 'inactive') recorder.stop();
+        isRecording = false;
+        clearInterval(recClock);
+        btnRecord.classList.remove('recording');
+        btnRecord.textContent = '⏺ 导出视频';
+        recPill.classList.remove('active');
+        return;
+      }
+
+      initAudio();
+      if (!isPlaying) startSynth();
+      intro.classList.add('gone');
+
+      try {
+        const videoStream = renderer.domElement.captureStream(60);
+        const mixed = new MediaStream();
+        videoStream.getVideoTracks().forEach(t => mixed.addTrack(t));
+        if (recordDest && recordDest.stream) {
+          recordDest.stream.getAudioTracks().forEach(t => mixed.addTrack(t));
+        }
+
+        const mime = [
+          'video/webm;codecs=vp9,opus',
+          'video/webm;codecs=vp8,opus',
+          'video/webm'
+        ].find(m => MediaRecorder.isTypeSupported(m)) || '';
+
+        recorder = new MediaRecorder(mixed, {
+          mimeType: mime || undefined,
+          videoBitsPerSecond: 14_000_000 // 14 Mbps 超清母带级码率
+        });
+
+        recChunks = [];
+        recorder.ondataavailable = e => { if (e.data && e.data.size) recChunks.push(e.data); };
+        recorder.onstop = () => {
+          const blob = new Blob(recChunks, { type: mime || 'video/webm' });
+          const url = URL.createObjectURL(blob);
+          const a = document.createElement('a');
+          a.href = url;
+          a.download = `AETHER-${Date.now()}.webm`;
+          a.click();
+          setTimeout(() => URL.revokeObjectURL(url), 5000);
+          toast('高清母带已下载，可直接拖入剪映发布');
+        };
+
+        recorder.start(200);
+        isRecording = true;
+        recStart = Date.now();
+        btnRecord.classList.add('recording');
+        btnRecord.textContent = '⏹ 停止导出';
+        recPill.classList.add('active');
+        recClock = setInterval(() => {
+          const sec = Math.floor((Date.now() - recStart) / 1000);
+          const mm = String(Math.floor(sec / 60)).padStart(2, '0');
+          const ss = String(sec % 60).padStart(2, '0');
+          recTimeEl.textContent = `${mm}:${ss}`;
+        }, 250);
+        toast('开始 60fps 超清录制 · 3 秒后菜单自动隐身');
+      } catch (err) {
+        toast('浏览器不支持内置录制，请使用 OBS 捕获');
+      }
+    }
+
+    // =========================================================================
+    // 10. 场景切换 / 色调切换 / 交互绑定
+    // =========================================================================
+    const targetCamPos = SCENES[0].cam.clone();
+    let camLerpActive = false;
+
+    function switchScene(idx, silent = false) {
+      currentScene = idx;
+      for (let i = 0; i < 4; i++) targetWeights[i] = (i === idx ? 1 : 0);
+      sceneButtons.forEach((b, i) => b.classList.toggle('active', i === idx));
+      sceneCaption.textContent = SCENES[idx].name;
+      targetCamPos.copy(SCENES[idx].cam);
+      camLerpActive = true;
+      if (!silent) toast(SCENES[idx].name);
+    }
+
+    function nextPalette(silent = false) {
+      currentPalette = (currentPalette + 1) % PALETTES.length;
+      if (!silent) toast(PALETTES[currentPalette].name);
+    }
+
+    function togglePortrait() {
+      const on = stage.classList.toggle('portrait');
+      btnPortrait.classList.toggle('active', on);
+      toast(on ? '9:16 抖音竖屏构图' : '全屏宽银幕');
+    }
+
+    function togglePure() {
+      pureMode = !pureMode;
+      document.body.classList.toggle('cinema-pure', pureMode);
+      document.body.classList.toggle('ui-hidden', pureMode);
+      if (!pureMode) {
+        wakeUI();
+        toast('已恢复界面');
+      }
+    }
+
+    // 绑定按钮
+    document.getElementById('intro-play').addEventListener('click', (e) => {
+      e.stopPropagation();
+      intro.classList.add('gone');
+      startSynth();
+      wakeUI();
+    });
+
+    document.getElementById('intro-upload').addEventListener('click', (e) => {
+      e.stopPropagation();
+      fileInput.click();
+    });
+
+    intro.addEventListener('click', () => {
+      intro.classList.add('gone');
+      startSynth();
+      wakeUI();
+    });
+
+    btnPlay.addEventListener('click', togglePlay);
+    btnUpload.addEventListener('click', () => fileInput.click());
+    fileInput.addEventListener('change', (e) => {
+      if (e.target.files && e.target.files[0]) {
+        loadLocalFile(e.target.files[0]);
+        e.target.value = '';
+      }
+    });
+    btnMic.addEventListener('click', toggleMic);
+
+    sceneButtons.forEach(b => b.addEventListener('click', () => switchScene(Number(b.dataset.scene))));
+    btnPalette.addEventListener('click', () => nextPalette());
+    btnAuto.addEventListener('click', () => {
+      autoShowcase = !autoShowcase;
+      autoClock = 0;
+      btnAuto.classList.toggle('active', autoShowcase);
+      toast(autoShowcase ? '电影自动巡演已开启（每 10 秒变形换色）' : '自动巡演已关闭');
+    });
+    btnPortrait.addEventListener('click', togglePortrait);
+    btnRecord.addEventListener('click', toggleRecord);
+    btnPure.addEventListener('click', togglePure);
+
+    // 拖拽本地音乐文件
+    let dragDepth = 0;
+    window.addEventListener('dragenter', (e) => { e.preventDefault(); dragDepth++; dropzone.classList.add('active'); });
+    window.addEventListener('dragleave', (e) => {
+      e.preventDefault();
+      if (--dragDepth <= 0) { dragDepth = 0; dropzone.classList.remove('active'); }
+    });
+    window.addEventListener('dragover', (e) => e.preventDefault());
+    window.addEventListener('drop', (e) => {
+      e.preventDefault();
+      dragDepth = 0;
+      dropzone.classList.remove('active');
+      const f = e.dataTransfer.files && e.dataTransfer.files[0];
+      if (f && f.type.startsWith('audio/')) loadLocalFile(f);
+      else if (f) toast('请拖入音频文件');
+    });
+
+    // 用户手动拖转镜头时停止自动归位
+    controls.addEventListener('start', () => { camLerpActive = false; });
+
+    // 快捷键盲操
+    window.addEventListener('keydown', (e) => {
+      const k = e.key.toLowerCase();
+      if (k === '1') switchScene(0);
+      else if (k === '2') switchScene(1);
+      else if (k === '3') switchScene(2);
+      else if (k === '4') switchScene(3);
+      else if (k === 'c') nextPalette();
+      else if (k === 'r') togglePortrait();
+      else if (k === 'h') togglePure();
+      else if (k === 'a') btnAuto.click();
+      else if (e.code === 'Space') {
+        e.preventDefault();
+        togglePlay();
+      }
+    });
+
+    // =========================================================================
+    // 11. 60fps 主渲染管线（音频能量解析 + 鼓点动态泛光 + 丝滑 Morph）
+    // =========================================================================
+    const clock = new THREE.Clock();
+    let sBass = 0, sMid = 0, sHigh = 0, prevBass = 0, beatPulse = 0, beatLock = 0;
+
+    function animate() {
+      requestAnimationFrame(animate);
+
+      const dt = Math.min(0.05, clock.getDelta());
+      const elapsed = clock.getElapsedTime();
+
+      // 自动巡演：每 10 秒无缝变换形态与艺术色调
+      if (autoShowcase) {
+        autoClock += dt;
+        if (autoClock >= 10) {
+          autoClock = 0;
+          switchScene((currentScene + 1) % SCENES.length, true);
+          nextPalette(true);
+        }
+      }
+
+      // 实时 FFT 分频能量提取
+      let bass = 0, mid = 0, high = 0;
+      if (analyser && isPlaying) {
+        analyser.getByteFrequencyData(freqData);
+        for (let i = 0; i < 12; i++) bass += freqData[i];
+        bass /= (12 * 255);
+        for (let i = 12; i < 68; i++) mid += freqData[i];
+        mid /= (56 * 255);
+        for (let i = 68; i < 200; i++) high += freqData[i];
+        high /= (132 * 255);
+      } else {
+        // 开场待机时的呼吸液态律动
+        bass = 0.24 + Math.sin(elapsed * 1.45) * 0.1 + Math.sin(elapsed * 2.9) * 0.04;
+        mid = 0.2 + Math.cos(elapsed * 1.1) * 0.08;
+        high = 0.16 + Math.sin(elapsed * 2.1) * 0.06;
+      }
+
+      sBass += (bass - sBass) * 0.22;
+      sMid += (mid - sMid) * 0.18;
+      sHigh += (high - sHigh) * 0.18;
+
+      // 实时重低音鼓点瞬态检测
+      const deltaBass = bass - prevBass;
+      prevBass = bass;
+      if (beatLock > 0) beatLock -= dt;
+      if (isPlaying && bass > 0.48 && deltaBass > 0.055 && beatLock <= 0) {
+        beatPulse = Math.min(1.3, (bass - 0.3) * 2.0);
+        beatLock = 0.22;
+      }
+      beatPulse *= 0.89;
+
+      // 平滑形态权重与色调过渡
+      for (let i = 0; i < 4; i++) {
+        smoothWeights[i] += (targetWeights[i] - smoothWeights[i]) * 0.045;
+      }
+      const pal = PALETTES[currentPalette];
+      smoothColorA.lerp(pal.a, 0.04);
+      smoothColorB.lerp(pal.b, 0.04);
+      smoothColorC.lerp(pal.c, 0.04);
+
+      // 更新液态超体 Shader Uniforms
+      mercuryUniforms.uTime.value = elapsed;
+      mercuryUniforms.uBass.value = sBass;
+      mercuryUniforms.uMid.value = sMid;
+      mercuryUniforms.uHigh.value = sHigh;
+      mercuryUniforms.uBeat.value = beatPulse;
+      mercuryUniforms.uMercuryWeight.value = smoothWeights[0];
+      mercuryUniforms.uBlackHoleWeight.value = smoothWeights[2];
+      mercuryMesh.rotation.y = elapsed * 0.12;
+      mercuryMesh.rotation.x = Math.sin(elapsed * 0.22) * 0.15;
+
+      // 更新 65,536 粒子星云 Shader Uniforms
+      particleUniforms.uTime.value = elapsed;
+      particleUniforms.uBass.value = sBass;
+      particleUniforms.uMid.value = sMid;
+      particleUniforms.uHigh.value = sHigh;
+      particleUniforms.uBeat.value = beatPulse;
+      particleUniforms.uW0.value = smoothWeights[0];
+      particleUniforms.uW1.value = smoothWeights[1];
+      particleUniforms.uW2.value = smoothWeights[2];
+      particleUniforms.uW3.value = smoothWeights[3];
+
+      // 动态电影级泛光 + 光学色差响应鼓点
+      bloomPass.strength = pal.bloom + sBass * 0.36 + beatPulse * 0.42;
+      cinemaPass.uniforms.uTime.value = elapsed;
+      cinemaPass.uniforms.uAberration.value = 0.001 + beatPulse * 0.0045;
+
+      // 平滑镜头切换 + 轨道微动
+      if (camLerpActive) {
+        camera.position.lerp(targetCamPos, 0.035);
+        if (camera.position.distanceTo(targetCamPos) < 0.03) camLerpActive = false;
+      }
+      controls.autoRotateSpeed = 0.42 + sBass * 0.85;
+      controls.update();
+
+      composer.render();
+    }
+
+    animate();
+  </script>
+</body>
+</html>

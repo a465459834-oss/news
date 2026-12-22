@@ -1,0 +1,2056 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0, maximum-scale=1.0, user-scalable=no" />
+  <title>CYBER PULSE // 赛博粒子音乐可视化</title>
+  <style>
+    :root {
+      --primary: #00f5ff;
+      --secondary: #ff00aa;
+      --accent: #7b2fff;
+      --bg: #03040a;
+      --panel-bg: rgba(8, 12, 26, 0.72);
+      --panel-border: rgba(0, 245, 255, 0.24);
+      --text: #eef6ff;
+      --muted: rgba(210, 228, 255, 0.62);
+    }
+
+    * {
+      box-sizing: border-box;
+      margin: 0;
+      padding: 0;
+      user-select: none;
+      -webkit-user-select: none;
+    }
+
+    html, body {
+      width: 100%;
+      height: 100%;
+      overflow: hidden;
+      background: radial-gradient(circle at 50% 50%, #090d1f 0%, #020308 100%);
+      color: var(--text);
+      font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", "PingFang SC", "Microsoft YaHei", sans-serif;
+    }
+
+    /* 外层舞台：支持全屏 & 9:16 抖音竖屏居中预览 */
+    #viewport {
+      width: 100vw;
+      height: 100vh;
+      display: flex;
+      align-items: center;
+      justify-content: center;
+      position: relative;
+      background:
+        radial-gradient(circle at 20% 20%, rgba(123, 47, 255, 0.12), transparent 45%),
+        radial-gradient(circle at 80% 80%, rgba(0, 245, 255, 0.1), transparent 45%),
+        #020308;
+    }
+
+    #stage {
+      position: relative;
+      width: 100%;
+      height: 100%;
+      overflow: hidden;
+      background: #03040a;
+      transition: width 0.45s cubic-bezier(0.22, 1, 0.36, 1),
+                  height 0.45s cubic-bezier(0.22, 1, 0.36, 1),
+                  border-radius 0.45s ease,
+                  box-shadow 0.45s ease;
+    }
+
+    /* 9:16 抖音竖屏模式 */
+    #stage.portrait-mode {
+      height: min(94vh, 1080px);
+      width: calc(min(94vh, 1080px) * 9 / 16);
+      max-width: 96vw;
+      border-radius: 26px;
+      border: 1.5px solid rgba(0, 245, 255, 0.35);
+      box-shadow:
+        0 0 40px rgba(0, 245, 255, 0.18),
+        0 0 90px rgba(255, 0, 170, 0.12),
+        0 24px 70px rgba(0, 0, 0, 0.85);
+    }
+
+    canvas#visualizer {
+      width: 100%;
+      height: 100%;
+      display: block;
+      cursor: crosshair;
+    }
+
+    /* 轻微赛博扫描线暗角氛围 */
+    .vignette {
+      pointer-events: none;
+      position: absolute;
+      inset: 0;
+      background:
+        radial-gradient(circle at 50% 50%, transparent 55%, rgba(2, 3, 10, 0.72) 100%),
+        repeating-linear-gradient(
+          0deg,
+          rgba(255, 255, 255, 0.015) 0px,
+          rgba(255, 255, 255, 0.015) 1px,
+          transparent 1px,
+          transparent 3px
+        );
+      z-index: 2;
+    }
+
+    /* 顶部极简赛博 HUD（录屏时非常显高级） */
+    .hud-top {
+      position: absolute;
+      top: 18px;
+      left: 20px;
+      right: 20px;
+      display: flex;
+      justify-content: space-between;
+      align-items: flex-start;
+      pointer-events: none;
+      z-index: 5;
+      transition: opacity 0.35s ease;
+    }
+
+    .hud-brand {
+      display: flex;
+      flex-direction: column;
+      gap: 4px;
+    }
+
+    .hud-title {
+      font-size: 13px;
+      font-weight: 800;
+      letter-spacing: 3px;
+      text-transform: uppercase;
+      background: linear-gradient(90deg, var(--primary), #ffffff, var(--secondary));
+      -webkit-background-clip: text;
+      -webkit-text-fill-color: transparent;
+      text-shadow: 0 0 20px rgba(0, 245, 255, 0.4);
+    }
+
+    .hud-sub {
+      font-size: 11px;
+      letter-spacing: 1.5px;
+      color: var(--muted);
+      font-family: "Consolas", "SFMono-Regular", monospace;
+    }
+
+    .hud-stats {
+      text-align: right;
+      font-family: "Consolas", "SFMono-Regular", monospace;
+      font-size: 11px;
+      color: var(--muted);
+      display: flex;
+      flex-direction: column;
+      gap: 4px;
+      align-items: flex-end;
+    }
+
+    .rec-badge {
+      display: none;
+      align-items: center;
+      gap: 6px;
+      padding: 4px 10px;
+      border-radius: 999px;
+      background: rgba(255, 20, 60, 0.22);
+      border: 1px solid rgba(255, 45, 85, 0.65);
+      color: #ff6b8b;
+      font-weight: 700;
+      font-size: 11px;
+      letter-spacing: 1px;
+    }
+
+    .rec-badge.active {
+      display: inline-flex;
+    }
+
+    .rec-dot {
+      width: 7px;
+      height: 7px;
+      border-radius: 50%;
+      background: #ff2d55;
+      box-shadow: 0 0 10px #ff2d55;
+      animation: pulseDot 1s infinite;
+    }
+
+    @keyframes pulseDot {
+      0%, 100% { opacity: 1; transform: scale(1); }
+      50% { opacity: 0.35; transform: scale(0.75); }
+    }
+
+    /* 曲目浮层（居中偏上，录屏好看） */
+    .track-banner {
+      position: absolute;
+      top: 66px;
+      left: 50%;
+      transform: translateX(-50%);
+      z-index: 5;
+      pointer-events: none;
+      text-align: center;
+      transition: opacity 0.4s ease;
+      max-width: 82%;
+    }
+
+    .track-name {
+      font-size: 13px;
+      font-weight: 600;
+      letter-spacing: 2px;
+      color: rgba(255, 255, 255, 0.88);
+      text-shadow: 0 0 14px rgba(0, 245, 255, 0.45);
+      white-space: nowrap;
+      overflow: hidden;
+      text-overflow: ellipsis;
+    }
+
+    .mode-pill-hud {
+      margin-top: 5px;
+      display: inline-block;
+      font-size: 10px;
+      letter-spacing: 2px;
+      padding: 2px 10px;
+      border-radius: 999px;
+      border: 1px solid rgba(255, 255, 255, 0.16);
+      background: rgba(255, 255, 255, 0.05);
+      color: var(--primary);
+      text-transform: uppercase;
+    }
+
+    /* 底部悬浮控制栏 */
+    .controls-dock {
+      position: absolute;
+      bottom: 18px;
+      left: 50%;
+      transform: translateX(-50%);
+      width: min(94%, 680px);
+      background: var(--panel-bg);
+      backdrop-filter: blur(18px);
+      -webkit-backdrop-filter: blur(18px);
+      border: 1px solid var(--panel-border);
+      border-radius: 20px;
+      padding: 12px 14px;
+      z-index: 10;
+      box-shadow:
+        0 12px 40px rgba(0, 0, 0, 0.55),
+        inset 0 1px 0 rgba(255, 255, 255, 0.08);
+      transition: transform 0.38s cubic-bezier(0.22, 1, 0.36, 1), opacity 0.35s ease;
+    }
+
+    #stage.portrait-mode .controls-dock {
+      width: 92%;
+      padding: 10px 10px;
+      bottom: 14px;
+    }
+
+    /* 纯净录屏模式：隐藏底部控制栏 */
+    body.clean-mode .controls-dock {
+      transform: translate(-50%, 140%);
+      opacity: 0;
+      pointer-events: none;
+    }
+
+    body.ultra-clean .hud-top,
+    body.ultra-clean .track-banner {
+      opacity: 0;
+    }
+
+    /* 纯净模式恢复提示小胶囊（悬停可见） */
+    .clean-hint {
+      position: absolute;
+      bottom: 14px;
+      right: 16px;
+      z-index: 12;
+      font-size: 11px;
+      padding: 5px 10px;
+      border-radius: 999px;
+      background: rgba(10, 14, 30, 0.55);
+      border: 1px solid rgba(255, 255, 255, 0.15);
+      color: rgba(255, 255, 255, 0.65);
+      cursor: pointer;
+      opacity: 0;
+      pointer-events: none;
+      transition: opacity 0.3s ease;
+      backdrop-filter: blur(8px);
+    }
+
+    body.clean-mode .clean-hint {
+      pointer-events: auto;
+    }
+
+    body.clean-mode #stage:hover .clean-hint {
+      opacity: 0.85;
+    }
+
+    .dock-row {
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+      gap: 8px;
+      flex-wrap: wrap;
+    }
+
+    .dock-row + .dock-row {
+      margin-top: 9px;
+      padding-top: 9px;
+      border-top: 1px solid rgba(255, 255, 255, 0.08);
+    }
+
+    .btn-group {
+      display: flex;
+      align-items: center;
+      gap: 6px;
+      flex-wrap: wrap;
+    }
+
+    button.cyber-btn {
+      appearance: none;
+      border: 1px solid rgba(255, 255, 255, 0.14);
+      background: rgba(255, 255, 255, 0.05);
+      color: var(--text);
+      font-size: 12px;
+      font-weight: 600;
+      padding: 6px 11px;
+      border-radius: 10px;
+      cursor: pointer;
+      display: inline-flex;
+      align-items: center;
+      gap: 5px;
+      transition: all 0.2s ease;
+      white-space: nowrap;
+    }
+
+    #stage.portrait-mode button.cyber-btn {
+      font-size: 11px;
+      padding: 5px 8px;
+    }
+
+    button.cyber-btn:hover {
+      background: rgba(0, 245, 255, 0.14);
+      border-color: rgba(0, 245, 255, 0.55);
+      box-shadow: 0 0 14px rgba(0, 245, 255, 0.22);
+      transform: translateY(-1px);
+    }
+
+    button.cyber-btn.active {
+      background: linear-gradient(135deg, rgba(0, 245, 255, 0.28), rgba(255, 0, 170, 0.25));
+      border-color: var(--primary);
+      color: #ffffff;
+      box-shadow: 0 0 16px rgba(0, 245, 255, 0.32);
+    }
+
+    button.cyber-btn.play-main {
+      background: linear-gradient(135deg, var(--primary), var(--accent));
+      border-color: transparent;
+      color: #03040a;
+      font-weight: 800;
+      padding: 6px 14px;
+    }
+
+    button.cyber-btn.play-main:hover {
+      filter: brightness(1.12);
+      box-shadow: 0 0 22px rgba(0, 245, 255, 0.5);
+    }
+
+    button.cyber-btn.rec-btn.recording {
+      background: rgba(255, 30, 70, 0.28);
+      border-color: #ff2d55;
+      color: #ff8aa0;
+      box-shadow: 0 0 16px rgba(255, 45, 85, 0.45);
+    }
+
+    /* 进度条区域（仅本地音乐显示） */
+    .progress-wrap {
+      display: none;
+      align-items: center;
+      gap: 8px;
+      width: 100%;
+      margin-bottom: 8px;
+      font-family: "Consolas", monospace;
+      font-size: 11px;
+      color: var(--muted);
+    }
+
+    .progress-wrap.visible {
+      display: flex;
+    }
+
+    input[type="range"].cyber-slider {
+      flex: 1;
+      -webkit-appearance: none;
+      appearance: none;
+      height: 4px;
+      border-radius: 999px;
+      background: rgba(255, 255, 255, 0.16);
+      outline: none;
+      cursor: pointer;
+    }
+
+    input[type="range"].cyber-slider::-webkit-slider-thumb {
+      -webkit-appearance: none;
+      appearance: none;
+      width: 12px;
+      height: 12px;
+      border-radius: 50%;
+      background: var(--primary);
+      box-shadow: 0 0 10px var(--primary);
+      cursor: pointer;
+    }
+
+    /* 启动幕布 */
+    #splash {
+      position: absolute;
+      inset: 0;
+      z-index: 20;
+      display: flex;
+      flex-direction: column;
+      align-items: center;
+      justify-content: center;
+      background: rgba(3, 5, 14, 0.56);
+      backdrop-filter: blur(8px);
+      transition: opacity 0.55s ease, visibility 0.55s ease;
+      text-align: center;
+      padding: 24px;
+    }
+
+    #splash.hidden {
+      opacity: 0;
+      visibility: hidden;
+      pointer-events: none;
+    }
+
+    .splash-badge {
+      font-size: 11px;
+      letter-spacing: 3px;
+      padding: 5px 14px;
+      border-radius: 999px;
+      border: 1px solid rgba(0, 245, 255, 0.45);
+      background: rgba(0, 245, 255, 0.1);
+      color: var(--primary);
+      margin-bottom: 16px;
+      text-transform: uppercase;
+    }
+
+    .splash-title {
+      font-size: clamp(28px, 5vw, 48px);
+      font-weight: 900;
+      letter-spacing: 4px;
+      background: linear-gradient(90deg, #00f5ff 0%, #ffffff 48%, #ff00aa 100%);
+      -webkit-background-clip: text;
+      -webkit-text-fill-color: transparent;
+      margin-bottom: 12px;
+      filter: drop-shadow(0 0 24px rgba(0, 245, 255, 0.35));
+    }
+
+    .splash-desc {
+      max-width: 460px;
+      font-size: 14px;
+      line-height: 1.7;
+      color: rgba(226, 238, 255, 0.78);
+      margin-bottom: 26px;
+    }
+
+    .splash-actions {
+      display: flex;
+      gap: 12px;
+      flex-wrap: wrap;
+      justify-content: center;
+    }
+
+    .splash-cta {
+      padding: 13px 28px;
+      border-radius: 14px;
+      border: none;
+      font-size: 15px;
+      font-weight: 800;
+      letter-spacing: 1px;
+      cursor: pointer;
+      background: linear-gradient(135deg, #00f5ff, #7b2fff, #ff00aa);
+      color: #ffffff;
+      box-shadow: 0 0 30px rgba(0, 245, 255, 0.45);
+      transition: transform 0.2s ease, box-shadow 0.2s ease;
+    }
+
+    .splash-cta:hover {
+      transform: translateY(-2px) scale(1.03);
+      box-shadow: 0 0 42px rgba(255, 0, 170, 0.55);
+    }
+
+    .splash-secondary {
+      padding: 13px 22px;
+      border-radius: 14px;
+      border: 1px solid rgba(255, 255, 255, 0.24);
+      background: rgba(255, 255, 255, 0.06);
+      color: #ffffff;
+      font-size: 14px;
+      font-weight: 600;
+      cursor: pointer;
+      transition: all 0.2s ease;
+    }
+
+    .splash-secondary:hover {
+      border-color: var(--primary);
+      background: rgba(0, 245, 255, 0.14);
+    }
+
+    .splash-keys {
+      margin-top: 22px;
+      font-size: 12px;
+      color: rgba(200, 220, 255, 0.55);
+      display: flex;
+      gap: 14px;
+      flex-wrap: wrap;
+      justify-content: center;
+    }
+
+    kbd {
+      display: inline-block;
+      padding: 2px 6px;
+      font-size: 11px;
+      font-family: "Consolas", monospace;
+      border-radius: 5px;
+      background: rgba(255, 255, 255, 0.1);
+      border: 1px solid rgba(255, 255, 255, 0.22);
+      color: #fff;
+      margin-right: 4px;
+    }
+
+    /* 拖拽音乐高亮层 */
+    #drop-overlay {
+      position: absolute;
+      inset: 14px;
+      z-index: 30;
+      border-radius: 20px;
+      border: 2px dashed var(--primary);
+      background: rgba(3, 8, 22, 0.84);
+      backdrop-filter: blur(10px);
+      display: flex;
+      flex-direction: column;
+      align-items: center;
+      justify-content: center;
+      gap: 10px;
+      opacity: 0;
+      pointer-events: none;
+      transition: opacity 0.2s ease;
+    }
+
+    #drop-overlay.active {
+      opacity: 1;
+    }
+
+    #drop-overlay h2 {
+      font-size: 22px;
+      letter-spacing: 2px;
+      color: var(--primary);
+      text-shadow: 0 0 20px rgba(0, 245, 255, 0.6);
+    }
+
+    /* Toast 轻提示 */
+    #toast {
+      position: absolute;
+      top: 120px;
+      left: 50%;
+      transform: translateX(-50%) translateY(-10px);
+      z-index: 25;
+      padding: 8px 18px;
+      border-radius: 999px;
+      background: rgba(8, 14, 32, 0.85);
+      border: 1px solid rgba(0, 245, 255, 0.45);
+      color: #fff;
+      font-size: 12px;
+      letter-spacing: 1px;
+      pointer-events: none;
+      opacity: 0;
+      transition: opacity 0.25s ease, transform 0.25s ease;
+      box-shadow: 0 0 24px rgba(0, 245, 255, 0.25);
+    }
+
+    #toast.show {
+      opacity: 1;
+      transform: translateX(-50%) translateY(0);
+    }
+
+    input[type="file"] {
+      display: none;
+    }
+  </style>
+</head>
+<body>
+  <div id="viewport">
+    <div id="stage">
+      <canvas id="visualizer"></canvas>
+      <div class="vignette"></div>
+
+      <!-- 顶部赛博 HUD -->
+      <div class="hud-top">
+        <div class="hud-brand">
+          <div class="hud-title">CYBER PULSE // V2.0</div>
+          <div class="hud-sub" id="hud-audio-info">AUDIO: STANDBY · 2048 PARTICLES</div>
+        </div>
+        <div class="hud-stats">
+          <div class="rec-badge" id="rec-badge"><span class="rec-dot"></span><span id="rec-timer">REC 00:00</span></div>
+          <div id="hud-fps">60 FPS</div>
+          <div id="hud-energy">BASS 00% · PEAK 00%</div>
+        </div>
+      </div>
+
+      <!-- 曲目与形态标牌 -->
+      <div class="track-banner">
+        <div class="track-name" id="track-name">NEON OVERDRIVE · 内置赛博节拍</div>
+        <div class="mode-pill-hud" id="mode-label">01 // 量子核心 QUANTUM CORE</div>
+      </div>
+
+      <!-- 底部控制栏 -->
+      <div class="controls-dock" id="controls-dock">
+        <div class="progress-wrap" id="progress-wrap">
+          <span id="time-cur">0:00</span>
+          <input type="range" id="seek-slider" class="cyber-slider" min="0" max="100" value="0" step="0.1" />
+          <span id="time-dur">0:00</span>
+        </div>
+
+        <!-- 第一行：音源与播放 -->
+        <div class="dock-row">
+          <div class="btn-group">
+            <button class="cyber-btn play-main" id="btn-play">▶ 播放节拍</button>
+            <button class="cyber-btn active" id="btn-synth" title="内置赛博电子节拍">⚡ 内置节拍</button>
+            <button class="cyber-btn" id="btn-upload" title="导入本地 MP3/WAV/M4A">🎵 导入音乐</button>
+            <button class="cyber-btn" id="btn-mic" title="使用麦克风拾音">🎙️ 麦克风</button>
+            <input type="file" id="file-input" accept="audio/*" />
+          </div>
+          <div class="btn-group">
+            <button class="cyber-btn" id="btn-portrait" title="切换 9:16 抖音竖屏画幅 [R]">📱 9:16 竖屏</button>
+            <button class="cyber-btn rec-btn" id="btn-record" title="直接录制带声音的高清视频">⏺ 录屏导出</button>
+          </div>
+        </div>
+
+        <!-- 第二行：形态切换 + 配色 + 自动巡演 + 隐藏UI -->
+        <div class="dock-row">
+          <div class="btn-group" id="mode-buttons">
+            <button class="cyber-btn active" data-mode="0">1 量子核心</button>
+            <button class="cyber-btn" data-mode="1">2 赛博虫洞</button>
+            <button class="cyber-btn" data-mode="2">3 声波星河</button>
+            <button class="cyber-btn" data-mode="3">4 黑洞脉冲</button>
+          </div>
+          <div class="btn-group">
+            <button class="cyber-btn" id="btn-palette" title="切换霓虹配色 [C]">🎨 配色</button>
+            <button class="cyber-btn" id="btn-auto" title="自动轮播形态与配色 [A]">✨ 自动巡演</button>
+            <button class="cyber-btn" id="btn-clean" title="隐藏控制栏方便录屏 [H]">👁️ 纯净模式</button>
+          </div>
+        </div>
+      </div>
+
+      <!-- 纯净模式恢复按钮 -->
+      <button class="clean-hint" id="btn-exit-clean">按 H 显示控制栏</button>
+
+      <!-- 启动幕布 -->
+      <div id="splash">
+        <div class="splash-badge">VIBE CODING · DOUYIN READY</div>
+        <h1 class="splash-title">赛博粒子音浪</h1>
+        <p class="splash-desc">
+          2000+ 实时 3D 霓虹粒子随低音鼓点爆裂变形。<br />
+          支持 <strong>内置赛博电音</strong>、<strong>直接拖入 MP3 歌曲</strong>，以及 <strong>9:16 抖音竖屏一键录屏</strong>。
+        </p>
+        <div class="splash-actions">
+          <button class="splash-cta" id="splash-start">⚡ 启动内置赛博节拍</button>
+          <button class="splash-secondary" id="splash-upload">🎵 选一首本地热歌</button>
+        </div>
+        <div class="splash-keys">
+          <span><kbd>1-4</kbd>切换粒子形态</span>
+          <span><kbd>C</kbd>切换配色</span>
+          <span><kbd>R</kbd>9:16 竖屏</span>
+          <span><kbd>H</kbd>隐藏UI录屏</span>
+          <span><kbd>Space</kbd>暂停/播放</span>
+        </div>
+      </div>
+
+      <!-- 拖拽文件遮罩 -->
+      <div id="drop-overlay">
+        <h2>松开即可加载音频</h2>
+        <p style="color: rgba(255,255,255,0.7); font-size: 13px;">支持 MP3 / WAV / OGG / M4A / FLAC</p>
+      </div>
+
+      <!-- Toast 提示 -->
+      <div id="toast"></div>
+    </div>
+  </div>
+
+  <script>
+    (() => {
+      'use strict';
+
+      // =========================================================
+      // 1. 配色主题与视觉形态配置
+      // =========================================================
+      const PALETTES = [
+        {
+          name: '赛博紫青',
+          c1: [0, 245, 255],    // Cyan
+          c2: [255, 0, 170],    // Magenta
+          c3: [123, 47, 255],   // Violet
+          css1: '#00f5ff',
+          css2: '#ff00aa',
+          css3: '#7b2fff'
+        },
+        {
+          name: '暗影烈焰',
+          c1: [255, 42, 85],    // Crimson
+          c2: [255, 172, 65],   // Amber
+          c3: [255, 240, 124],  // Gold
+          css1: '#ff2a55',
+          css2: '#ffac41',
+          css3: '#fff07c'
+        },
+        {
+          name: '骇客矩阵',
+          c1: [0, 255, 135],    // Emerald
+          c2: [0, 212, 255],    // Teal
+          c3: [184, 255, 0],    // Lime
+          css1: '#00ff87',
+          css2: '#00d4ff',
+          css3: '#b8ff00'
+        },
+        {
+          name: '极光冰蓝',
+          c1: [96, 239, 255],   // Ice
+          c2: [0, 110, 255],    // Electric Blue
+          c3: [200, 80, 240],   // Aurora Purple
+          css1: '#60efff',
+          css2: '#006eff',
+          css3: '#c850f0'
+        }
+      ];
+
+      const MODES = [
+        { id: 0, label: '01 // 量子核心 QUANTUM CORE' },
+        { id: 1, label: '02 // 赛博虫洞 CYBER WARP' },
+        { id: 2, label: '03 // 声波星河 NEON GALAXY' },
+        { id: 3, label: '04 // 黑洞脉冲 SINGULARITY' }
+      ];
+
+      // =========================================================
+      // 2. DOM 引用
+      // =========================================================
+      const stage = document.getElementById('stage');
+      const canvas = document.getElementById('visualizer');
+      const ctx = canvas.getContext('2d', { alpha: false });
+
+      const splash = document.getElementById('splash');
+      const dropOverlay = document.getElementById('drop-overlay');
+      const toastEl = document.getElementById('toast');
+
+      const hudAudioInfo = document.getElementById('hud-audio-info');
+      const hudFps = document.getElementById('hud-fps');
+      const hudEnergy = document.getElementById('hud-energy');
+      const trackNameEl = document.getElementById('track-name');
+      const modeLabelEl = document.getElementById('mode-label');
+
+      const btnPlay = document.getElementById('btn-play');
+      const btnSynth = document.getElementById('btn-synth');
+      const btnUpload = document.getElementById('btn-upload');
+      const btnMic = document.getElementById('btn-mic');
+      const fileInput = document.getElementById('file-input');
+
+      const btnPortrait = document.getElementById('btn-portrait');
+      const btnRecord = document.getElementById('btn-record');
+      const recBadge = document.getElementById('rec-badge');
+      const recTimerEl = document.getElementById('rec-timer');
+
+      const btnPalette = document.getElementById('btn-palette');
+      const btnAuto = document.getElementById('btn-auto');
+      const btnClean = document.getElementById('btn-clean');
+      const btnExitClean = document.getElementById('btn-exit-clean');
+      const modeBtns = Array.from(document.querySelectorAll('#mode-buttons button'));
+
+      const progressWrap = document.getElementById('progress-wrap');
+      const seekSlider = document.getElementById('seek-slider');
+      const timeCurEl = document.getElementById('time-cur');
+      const timeDurEl = document.getElementById('time-dur');
+
+      // =========================================================
+      // 3. 全局状态
+      // =========================================================
+      let width = 0;
+      let height = 0;
+      let dpr = Math.min(window.devicePixelRatio || 1, 2);
+
+      let currentMode = 0;
+      let currentPaletteIdx = 0;
+      let autoShowcase = false;
+      let autoTimer = 0;
+      let cleanLevel = 0; // 0: 显示控制栏, 1: 隐藏控制栏保留HUD, 2: 彻底纯净
+
+      // 鼠标/触控交互引力点
+      const pointer = {
+        x: 0,
+        y: 0,
+        active: false,
+        down: false,
+        energy: 0
+      };
+
+      let toastTimeout = null;
+      function showToast(msg) {
+        toastEl.textContent = msg;
+        toastEl.classList.add('show');
+        clearTimeout(toastTimeout);
+        toastTimeout = setTimeout(() => toastEl.classList.remove('show'), 2000);
+      }
+
+      function applyPalette(idx) {
+        currentPaletteIdx = (idx + PALETTES.length) % PALETTES.length;
+        const p = PALETTES[currentPaletteIdx];
+        document.documentElement.style.setProperty('--primary', p.css1);
+        document.documentElement.style.setProperty('--secondary', p.css2);
+        document.documentElement.style.setProperty('--accent', p.css3);
+        showToast(`配色已切换：${p.name}`);
+      }
+
+      // =========================================================
+      // 4. 音频引擎（支持内置赛博电音 / 本地音频文件 / 麦克风）
+      // =========================================================
+      let audioCtx = null;
+      let analyser = null;
+      let masterGain = null;
+      let recordDest = null;
+      let freqData = null;
+      let timeData = null;
+
+      let sourceType = 'synth'; // 'synth' | 'file' | 'mic'
+      let isPlaying = false;
+
+      // 本地音频播放器
+      let audioElement = null;
+      let fileSourceNode = null;
+      let currentObjectURL = null;
+
+      // 麦克风流
+      let micStream = null;
+      let micSourceNode = null;
+
+      // 内置赛博电音步进音序器 (128 BPM)
+      const synthState = {
+        bpm: 128,
+        step: 0,
+        nextNoteTime: 0,
+        timerId: null,
+        noiseBuffer: null,
+        delayNode: null,
+        delayFeedback: null
+      };
+
+      function ensureAudioContext() {
+        if (!audioCtx) {
+          const AudioContextClass = window.AudioContext || window.webkitAudioContext;
+          audioCtx = new AudioContextClass();
+
+          const compressor = audioCtx.createDynamicsCompressor();
+          compressor.threshold.setValueAtTime(-12, audioCtx.currentTime);
+          compressor.knee.setValueAtTime(18, audioCtx.currentTime);
+          compressor.ratio.setValueAtTime(6, audioCtx.currentTime);
+          compressor.attack.setValueAtTime(0.003, audioCtx.currentTime);
+          compressor.release.setValueAtTime(0.18, audioCtx.currentTime);
+
+          masterGain = audioCtx.createGain();
+          masterGain.gain.value = 0.85;
+
+          analyser = audioCtx.createAnalyser();
+          analyser.fftSize = 1024;
+          analyser.smoothingTimeConstant = 0.8;
+
+          recordDest = audioCtx.createMediaStreamDestination();
+
+          masterGain.connect(compressor);
+          compressor.connect(analyser);
+          compressor.connect(audioCtx.destination);
+          compressor.connect(recordDest);
+
+          freqData = new Uint8Array(analyser.frequencyBinCount);
+          timeData = new Uint8Array(analyser.frequencyBinCount);
+
+          // 预生成白噪音 Buffer（用于军鼓与踩镲）
+          const bufferSize = audioCtx.sampleRate * 0.5;
+          synthState.noiseBuffer = audioCtx.createBuffer(1, bufferSize, audioCtx.sampleRate);
+          const output = synthState.noiseBuffer.getChannelData(0);
+          for (let i = 0; i < bufferSize; i++) {
+            output[i] = Math.random() * 2 - 1;
+          }
+
+          // 立体声感 Delay 效果器（给主旋律加空间感）
+          synthState.delayNode = audioCtx.createDelay(1.0);
+          synthState.delayNode.delayTime.value = (60 / synthState.bpm) * 0.75;
+          synthState.delayFeedback = audioCtx.createGain();
+          synthState.delayFeedback.gain.value = 0.34;
+          const delayFilter = audioCtx.createBiquadFilter();
+          delayFilter.type = 'lowpass';
+          delayFilter.frequency.value = 2600;
+
+          synthState.delayNode.connect(delayFilter);
+          delayFilter.connect(synthState.delayFeedback);
+          synthState.delayFeedback.connect(synthState.delayNode);
+          delayFilter.connect(masterGain);
+        }
+
+        if (audioCtx.state === 'suspended') {
+          audioCtx.resume();
+        }
+      }
+
+      // --- 合成器音色：808 重低音底鼓 ---
+      function triggerKick(time, punch = 1.0) {
+        const osc = audioCtx.createOscillator();
+        const gain = audioCtx.createGain();
+        osc.type = 'sine';
+        osc.frequency.setValueAtTime(145, time);
+        osc.frequency.exponentialRampToValueAtTime(42, time + 0.085);
+        osc.frequency.exponentialRampToValueAtTime(30, time + 0.36);
+
+        gain.gain.setValueAtTime(1.15 * punch, time);
+        gain.gain.exponentialRampToValueAtTime(0.001, time + 0.42);
+
+        // 加一点微弱谐波冲击感
+        const clickOsc = audioCtx.createOscillator();
+        const clickGain = audioCtx.createGain();
+        clickOsc.type = 'triangle';
+        clickOsc.frequency.setValueAtTime(220, time);
+        clickOsc.frequency.exponentialRampToValueAtTime(50, time + 0.03);
+        clickGain.gain.setValueAtTime(0.45 * punch, time);
+        clickGain.gain.exponentialRampToValueAtTime(0.001, time + 0.035);
+
+        osc.connect(gain);
+        gain.connect(masterGain);
+        clickOsc.connect(clickGain);
+        clickGain.connect(masterGain);
+
+        osc.start(time);
+        osc.stop(time + 0.45);
+        clickOsc.start(time);
+        clickOsc.stop(time + 0.05);
+      }
+
+      // --- 合成器音色：复古赛博门限军鼓 ---
+      function triggerSnare(time) {
+        const noise = audioCtx.createBufferSource();
+        noise.buffer = synthState.noiseBuffer;
+        const filter = audioCtx.createBiquadFilter();
+        filter.type = 'bandpass';
+        filter.frequency.setValueAtTime(1600, time);
+        filter.Q.value = 0.85;
+
+        const nGain = audioCtx.createGain();
+        nGain.gain.setValueAtTime(0.55, time);
+        nGain.gain.exponentialRampToValueAtTime(0.001, time + 0.22);
+
+        noise.connect(filter);
+        filter.connect(nGain);
+        nGain.connect(masterGain);
+        noise.start(time);
+        noise.stop(time + 0.24);
+
+        const body = audioCtx.createOscillator();
+        const bGain = audioCtx.createGain();
+        body.type = 'triangle';
+        body.frequency.setValueAtTime(210, time);
+        body.frequency.exponentialRampToValueAtTime(110, time + 0.11);
+        bGain.gain.setValueAtTime(0.45, time);
+        bGain.gain.exponentialRampToValueAtTime(0.001, time + 0.13);
+
+        body.connect(bGain);
+        bGain.connect(masterGain);
+        body.start(time);
+        body.stop(time + 0.15);
+      }
+
+      // --- 合成器音色：高频金属踩镲 ---
+      function triggerHat(time, accent = false) {
+        const noise = audioCtx.createBufferSource();
+        noise.buffer = synthState.noiseBuffer;
+        const hp = audioCtx.createBiquadFilter();
+        hp.type = 'highpass';
+        hp.frequency.setValueAtTime(7500, time);
+
+        const gain = audioCtx.createGain();
+        const vol = accent ? 0.22 : 0.1;
+        const dur = accent ? 0.09 : 0.045;
+        gain.gain.setValueAtTime(vol, time);
+        gain.gain.exponentialRampToValueAtTime(0.001, time + dur);
+
+        noise.connect(hp);
+        hp.connect(gain);
+        gain.connect(masterGain);
+        noise.start(time);
+        noise.stop(time + dur + 0.02);
+      }
+
+      // --- 合成器音色：暗黑赛博滚动贝斯 ---
+      function triggerBass(time, midiNote, dur = 0.14) {
+        const freq = 440 * Math.pow(2, (midiNote - 69) / 12);
+        const osc1 = audioCtx.createOscillator();
+        const osc2 = audioCtx.createOscillator();
+        osc1.type = 'sawtooth';
+        osc2.type = 'sawtooth';
+        osc1.frequency.setValueAtTime(freq, time);
+        osc2.frequency.setValueAtTime(freq * 1.006, time); // 轻微失谐更厚重
+
+        const filter = audioCtx.createBiquadFilter();
+        filter.type = 'lowpass';
+        filter.Q.value = 4.2;
+        filter.frequency.setValueAtTime(1400, time);
+        filter.frequency.exponentialRampToValueAtTime(180, time + dur);
+
+        const gain = audioCtx.createGain();
+        gain.gain.setValueAtTime(0.28, time);
+        gain.gain.exponentialRampToValueAtTime(0.001, time + dur + 0.03);
+
+        osc1.connect(filter);
+        osc2.connect(filter);
+        filter.connect(gain);
+        gain.connect(masterGain);
+
+        osc1.start(time);
+        osc2.start(time);
+        osc1.stop(time + dur + 0.05);
+        osc2.stop(time + dur + 0.05);
+      }
+
+      // --- 合成器音色：霓虹琶音 Lead ---
+      function triggerArp(time, midiNote, dur = 0.22) {
+        const freq = 440 * Math.pow(2, (midiNote - 69) / 12);
+        const osc = audioCtx.createOscillator();
+        osc.type = 'sawtooth';
+        osc.frequency.setValueAtTime(freq, time);
+
+        const filter = audioCtx.createBiquadFilter();
+        filter.type = 'lowpass';
+        filter.Q.value = 3.0;
+        filter.frequency.setValueAtTime(3400, time);
+        filter.frequency.exponentialRampToValueAtTime(520, time + dur);
+
+        const gain = audioCtx.createGain();
+        gain.gain.setValueAtTime(0.001, time);
+        gain.gain.linearRampToValueAtTime(0.14, time + 0.01);
+        gain.gain.exponentialRampToValueAtTime(0.001, time + dur);
+
+        osc.connect(filter);
+        filter.connect(gain);
+        gain.connect(masterGain);
+        gain.connect(synthState.delayNode);
+
+        osc.start(time);
+        osc.stop(time + dur + 0.04);
+      }
+
+      // 4小节循环（64步，每步 16 分音符）暗黑 D 小调赛博进行：Dm -> Bb -> C -> A
+      const BASS_ROOTS = [38, 38, 34, 34, 36, 36, 33, 33]; // 每8步换根音
+      const ARP_SCALE = [62, 65, 69, 72, 74, 69, 65, 76, 62, 65, 70, 74, 77, 74, 70, 69];
+
+      function scheduleSynthStep(step, time) {
+        const stepInBar = step % 16;
+        const root = BASS_ROOTS[Math.floor((step % 64) / 8)];
+
+        // 四拍强劲底鼓 + 切分反拍加花
+        if (stepInBar === 0 || stepInBar === 4 || stepInBar === 8 || stepInBar === 12) {
+          triggerKick(time, 1.0);
+        } else if (step % 32 === 30) {
+          triggerKick(time, 0.72);
+        }
+
+        // 2、4拍军鼓
+        if (stepInBar === 4 || stepInBar === 12) {
+          triggerSnare(time);
+        }
+
+        // 16分律动踩镲
+        if (stepInBar % 2 === 0) {
+          triggerHat(time, stepInBar % 4 === 2);
+        } else if (stepInBar === 15 || stepInBar === 7) {
+          triggerHat(time, false);
+        }
+
+        // 滚动 Synthwave 贝斯（反拍更带感）
+        if (stepInBar % 4 !== 0) {
+          const octaveJump = (stepInBar % 4 === 2) ? 12 : 0;
+          triggerBass(time, root + octaveJump, 0.13);
+        }
+
+        // 霓虹主旋律琶音
+        const arpPattern = [0, 2, 3, 6, 8, 10, 11, 14];
+        if (arpPattern.includes(stepInBar)) {
+          const note = ARP_SCALE[step % ARP_SCALE.length];
+          triggerArp(time, note, 0.24);
+        }
+      }
+
+      function synthScheduler() {
+        const secondsPerStep = (60 / synthState.bpm) / 4;
+        while (synthState.nextNoteTime < audioCtx.currentTime + 0.12) {
+          scheduleSynthStep(synthState.step, synthState.nextNoteTime);
+          synthState.nextNoteTime += secondsPerStep;
+          synthState.step = (synthState.step + 1) % 64;
+        }
+      }
+
+      function startSynth() {
+        stopFileAndMic();
+        ensureAudioContext();
+        sourceType = 'synth';
+        isPlaying = true;
+        synthState.nextNoteTime = audioCtx.currentTime + 0.05;
+        clearInterval(synthState.timerId);
+        synthState.timerId = setInterval(synthScheduler, 25);
+
+        trackNameEl.textContent = 'NEON OVERDRIVE (128 BPM) · 内置赛博节拍';
+        hudAudioInfo.textContent = 'AUDIO: CYBER SYNTH · 128 BPM';
+        progressWrap.classList.remove('visible');
+        updateAudioSourceButtons();
+      }
+
+      function stopSynth() {
+        clearInterval(synthState.timerId);
+        synthState.timerId = null;
+      }
+
+      function stopFileAndMic() {
+        if (audioElement && !audioElement.paused) {
+          audioElement.pause();
+        }
+        if (micStream) {
+          micStream.getTracks().forEach(t => t.stop());
+          micStream = null;
+        }
+        if (micSourceNode) {
+          try { micSourceNode.disconnect(); } catch (e) {}
+          micSourceNode = null;
+        }
+      }
+
+      function loadAudioFile(file) {
+        if (!file) return;
+        stopSynth();
+        stopFileAndMic();
+        ensureAudioContext();
+
+        if (currentObjectURL) URL.revokeObjectURL(currentObjectURL);
+        currentObjectURL = URL.createObjectURL(file);
+
+        if (!audioElement) {
+          audioElement = new Audio();
+          audioElement.crossOrigin = 'anonymous';
+          audioElement.loop = true;
+          fileSourceNode = audioCtx.createMediaElementSource(audioElement);
+          fileSourceNode.connect(masterGain);
+
+          audioElement.addEventListener('timeupdate', () => {
+            if (!audioElement.duration) return;
+            seekSlider.value = (audioElement.currentTime / audioElement.duration) * 100;
+            timeCurEl.textContent = formatTime(audioElement.currentTime);
+            timeDurEl.textContent = formatTime(audioElement.duration);
+          });
+        }
+
+        audioElement.src = currentObjectURL;
+        audioElement.play().then(() => {
+          sourceType = 'file';
+          isPlaying = true;
+          const cleanName = file.name.replace(/\.[^/.]+$/, '');
+          trackNameEl.textContent = cleanName;
+          hudAudioInfo.textContent = `AUDIO: LOCAL TRACK · LIVE FFT`;
+          progressWrap.classList.add('visible');
+          splash.classList.add('hidden');
+          updateAudioSourceButtons();
+          showToast(`正在播放：${cleanName}`);
+        }).catch(() => {
+          showToast('无法解码该音频文件，请换一个 MP3/WAV');
+        });
+      }
+
+      async function startMic() {
+        try {
+          stopSynth();
+          stopFileAndMic();
+          ensureAudioContext();
+          micStream = await navigator.mediaDevices.getUserMedia({ audio: true });
+          micSourceNode = audioCtx.createMediaStreamSource(micStream);
+          // 麦克风直接接 analyser（不接扬声器，避免啸叫！）
+          micSourceNode.connect(analyser);
+
+          sourceType = 'mic';
+          isPlaying = true;
+          trackNameEl.textContent = 'LIVE MICROPHONE INPUT · 环境实时拾音';
+          hudAudioInfo.textContent = 'AUDIO: MIC LIVE · NO FEEDBACK';
+          progressWrap.classList.remove('visible');
+          splash.classList.add('hidden');
+          updateAudioSourceButtons();
+          showToast('麦克风实时拾音已开启');
+        } catch (err) {
+          showToast('麦克风权限未开启或不可用');
+        }
+      }
+
+      function togglePlayPause() {
+        ensureAudioContext();
+        splash.classList.add('hidden');
+
+        if (sourceType === 'synth') {
+          if (isPlaying) {
+            stopSynth();
+            isPlaying = false;
+          } else {
+            startSynth();
+          }
+        } else if (sourceType === 'file' && audioElement) {
+          if (audioElement.paused) {
+            audioElement.play();
+            isPlaying = true;
+          } else {
+            audioElement.pause();
+            isPlaying = false;
+          }
+        } else if (sourceType === 'mic') {
+          if (isPlaying) {
+            stopFileAndMic();
+            isPlaying = false;
+          } else {
+            startMic();
+          }
+        }
+        updateAudioSourceButtons();
+      }
+
+      function updateAudioSourceButtons() {
+        btnSynth.classList.toggle('active', sourceType === 'synth');
+        btnUpload.classList.toggle('active', sourceType === 'file');
+        btnMic.classList.toggle('active', sourceType === 'mic');
+        btnPlay.textContent = isPlaying ? '⏸ 暂停' : '▶ 播放';
+      }
+
+      function formatTime(sec) {
+        if (!isFinite(sec)) return '0:00';
+        const m = Math.floor(sec / 60);
+        const s = Math.floor(sec % 60);
+        return `${m}:${s < 10 ? '0' : ''}${s}`;
+      }
+
+      // =========================================================
+      // 5. 一键高清录屏导出（Canvas 60fps + 音频轨直出 WebM）
+      // =========================================================
+      let mediaRecorder = null;
+      let recordedChunks = [];
+      let isRecording = false;
+      let recStartTime = 0;
+      let recInterval = null;
+
+      function toggleRecording() {
+        if (!isRecording) {
+          startRecording();
+        } else {
+          stopRecording();
+        }
+      }
+
+      function startRecording() {
+        ensureAudioContext();
+        if (!isPlaying) startSynth();
+
+        try {
+          const videoStream = canvas.captureStream(60);
+          const combined = new MediaStream();
+          videoStream.getVideoTracks().forEach(t => combined.addTrack(t));
+          if (recordDest && recordDest.stream) {
+            recordDest.stream.getAudioTracks().forEach(t => combined.addTrack(t));
+          }
+
+          const mimeCandidates = [
+            'video/webm;codecs=vp9,opus',
+            'video/webm;codecs=vp8,opus',
+            'video/webm'
+          ];
+          const mimeType = mimeCandidates.find(m => MediaRecorder.isTypeSupported(m)) || '';
+
+          mediaRecorder = new MediaRecorder(combined, {
+            mimeType: mimeType || undefined,
+            videoBitsPerSecond: 10_000_000 // 10 Mbps 高清码率
+          });
+
+          recordedChunks = [];
+          mediaRecorder.ondataavailable = (e) => {
+            if (e.data && e.data.size > 0) recordedChunks.push(e.data);
+          };
+
+          mediaRecorder.onstop = () => {
+            const blob = new Blob(recordedChunks, { type: mimeType || 'video/webm' });
+            const url = URL.createObjectURL(blob);
+            const a = document.createElement('a');
+            const ts = new Date().toISOString().replace(/[:.]/g, '-').slice(0, 19);
+            a.href = url;
+            a.download = `cyber-pulse-${ts}.webm`;
+            a.click();
+            setTimeout(() => URL.revokeObjectURL(url), 5000);
+            showToast('录屏已自动下载（可直接拖入剪映）');
+          };
+
+          mediaRecorder.start(200);
+          isRecording = true;
+          recStartTime = Date.now();
+          btnRecord.classList.add('recording');
+          btnRecord.textContent = '⏹ 停止并导出';
+          recBadge.classList.add('active');
+
+          recInterval = setInterval(() => {
+            const elapsed = Math.floor((Date.now() - recStartTime) / 1000);
+            const mm = String(Math.floor(elapsed / 60)).padStart(2, '0');
+            const ss = String(elapsed % 60).padStart(2, '0');
+            recTimerEl.textContent = `REC ${mm}:${ss}`;
+          }, 250);
+
+          showToast('开始高清录制！可按 H 隐藏菜单，再点一次停止下载');
+        } catch (err) {
+          showToast('当前浏览器不支持内置录屏，请使用 OBS 或 Win+Alt+R');
+        }
+      }
+
+      function stopRecording() {
+        if (mediaRecorder && mediaRecorder.state !== 'inactive') {
+          mediaRecorder.stop();
+        }
+        isRecording = false;
+        clearInterval(recInterval);
+        btnRecord.classList.remove('recording');
+        btnRecord.textContent = '⏺ 录屏导出';
+        recBadge.classList.remove('active');
+      }
+
+      // =========================================================
+      // 6. 3D 粒子系统 + 节拍冲击波 + 频谱环 + 火花粒子
+      // =========================================================
+      const PARTICLE_COUNT = 2000;
+      const particles = [];
+      const shockwaves = [];
+      const sparks = [];
+      const stars = [];
+
+      // 预计算四种 3D 形态的基准坐标，实现丝滑形态变换（Morphing）
+      const goldenRatio = (1 + Math.sqrt(5)) / 2;
+
+      for (let i = 0; i < PARTICLE_COUNT; i++) {
+        const t = i / PARTICLE_COUNT;
+
+        // 形态 0：3D 斐波那契量子球体 + 外围能量环
+        let s0x, s0y, s0z;
+        if (i < PARTICLE_COUNT * 0.78) {
+          const idx = i;
+          const total = PARTICLE_COUNT * 0.78;
+          const phi = Math.acos(1 - (2 * (idx + 0.5)) / total);
+          const theta = (2 * Math.PI * idx) / goldenRatio;
+          const r = 1.0;
+          s0x = r * Math.sin(phi) * Math.cos(theta);
+          s0y = r * Math.cos(phi);
+          s0z = r * Math.sin(phi) * Math.sin(theta);
+        } else {
+          // 倾斜土星能量环
+          const angle = Math.random() * Math.PI * 2;
+          const r = 1.38 + Math.random() * 0.55;
+          const rx = Math.cos(angle) * r;
+          const rz = Math.sin(angle) * r;
+          const ry = (Math.random() - 0.5) * 0.08;
+          // 倾角 28 度
+          const tilt = 0.48;
+          s0x = rx;
+          s0y = ry * Math.cos(tilt) - rz * Math.sin(tilt);
+          s0z = ry * Math.sin(tilt) + rz * Math.cos(tilt);
+        }
+
+        // 形态 1：赛博虫洞（沿 Z 轴穿梭的霓虹隧道）
+        const wAngle = (i * 0.37) % (Math.PI * 2);
+        const wLayer = (i % 5 === 0) ? 1.85 : (0.95 + (i % 7) * 0.14);
+        const s1x = Math.cos(wAngle) * wLayer;
+        const s1y = Math.sin(wAngle) * wLayer;
+        const s1z = (t * 4.4) - 2.2;
+
+        // 形态 2：双臂螺旋声波星河
+        const arm = i % 3;
+        const gRadius = Math.pow(Math.random(), 0.7) * 2.15;
+        const gAngle = gRadius * 2.75 + (arm * Math.PI * 2) / 3 + (Math.random() - 0.5) * 0.42;
+        const s2x = Math.cos(gAngle) * gRadius;
+        const s2z = Math.sin(gAngle) * gRadius;
+        const s2y = (Math.random() - 0.5) * (0.42 / (gRadius + 0.35));
+
+        // 形态 3：黑洞吸积盘 + 上下高能喷流
+        let s3x, s3y, s3z;
+        if (i < PARTICLE_COUNT * 0.82) {
+          const angle = Math.random() * Math.PI * 2;
+          const dist = 0.62 + Math.pow(Math.random(), 1.35) * 1.75;
+          s3x = Math.cos(angle) * dist;
+          s3z = Math.sin(angle) * dist;
+          s3y = (Math.random() - 0.5) * (0.14 * (1.8 / dist));
+        } else {
+          // 相对论双极等离子喷流
+          const dir = (i % 2 === 0) ? 1 : -1;
+          const h = 0.48 + Math.random() * 1.85;
+          const spread = 0.06 + (h - 0.48) * 0.18;
+          const ang = Math.random() * Math.PI * 2;
+          s3x = Math.cos(ang) * spread;
+          s3y = dir * h;
+          s3z = Math.sin(ang) * spread;
+        }
+
+        particles.push({
+          x: s0x, y: s0y, z: s0z,
+          shapes: [
+            { x: s0x, y: s0y, z: s0z },
+            { x: s1x, y: s1y, z: s1z },
+            { x: s2x, y: s2y, z: s2z },
+            { x: s3x, y: s3y, z: s3z }
+          ],
+          freqBin: Math.floor(Math.pow(t, 1.3) * 180),
+          size: 1.0 + Math.random() * 2.2,
+          colorMix: Math.random(),
+          phase: Math.random() * Math.PI * 2,
+          speed: 0.5 + Math.random() * 1.2
+        });
+      }
+
+      // 背景深空微星
+      for (let i = 0; i < 140; i++) {
+        stars.push({
+          x: Math.random(),
+          y: Math.random(),
+          r: Math.random() * 1.4 + 0.3,
+          a: Math.random() * 0.6 + 0.15,
+          twinkle: Math.random() * Math.PI * 2
+        });
+      }
+
+      function spawnShockwave(intensity = 1.0) {
+        shockwaves.push({
+          radius: 10,
+          maxRadius: Math.max(width, height) * (0.55 + intensity * 0.35),
+          alpha: 0.78 * intensity,
+          lineWidth: 2.5 + intensity * 4.5,
+          colorIdx: Math.random() > 0.5 ? 1 : 2
+        });
+      }
+
+      function spawnSparks(cx, cy, count = 24, power = 1.0) {
+        for (let i = 0; i < count; i++) {
+          const angle = Math.random() * Math.PI * 2;
+          const spd = (2.5 + Math.random() * 7.5) * power;
+          sparks.push({
+            x: cx,
+            y: cy,
+            vx: Math.cos(angle) * spd,
+            vy: Math.sin(angle) * spd,
+            life: 1.0,
+            decay: 0.018 + Math.random() * 0.025,
+            size: 1.5 + Math.random() * 2.5,
+            colorIdx: i % 3
+          });
+        }
+      }
+
+      // 频谱条峰值保持数组
+      const SPECTRUM_BARS = 96;
+      const peakHolds = new Float32Array(SPECTRUM_BARS);
+
+      // 节拍检测与相机震动状态
+      let smoothBass = 0;
+      let smoothMid = 0;
+      let smoothHigh = 0;
+      let prevBass = 0;
+      let beatCooldown = 0;
+      let cameraShake = 0;
+      let zoomPunch = 0;
+      let glitchFlash = 0;
+      let rotY = 0;
+      let rotX = 0.28;
+      let time = 0;
+
+      // 颜色插值工具
+      function mixColor(cA, cB, t) {
+        return [
+          (cA[0] + (cB[0] - cA[0]) * t) | 0,
+          (cA[1] + (cB[1] - cA[1]) * t) | 0,
+          (cA[2] + (cB[2] - cA[2]) * t) | 0
+        ];
+      }
+
+      function getParticleColor(palette, mix, energy) {
+        let rgb;
+        if (mix < 0.5) {
+          rgb = mixColor(palette.c1, palette.c2, mix * 2);
+        } else {
+          rgb = mixColor(palette.c2, palette.c3, (mix - 0.5) * 2);
+        }
+        // 高能量时略微提亮接近白光，增强赛博霓虹感
+        const boost = Math.min(1, energy * 0.55);
+        return [
+          Math.min(255, (rgb[0] + (255 - rgb[0]) * boost) | 0),
+          Math.min(255, (rgb[1] + (255 - rgb[1]) * boost) | 0),
+          Math.min(255, (rgb[2] + (255 - rgb[2]) * boost) | 0)
+        ];
+      }
+
+      // =========================================================
+      // 7. 自适应画布尺寸
+      // =========================================================
+      function resizeCanvas() {
+        const rect = stage.getBoundingClientRect();
+        width = Math.max(320, Math.floor(rect.width));
+        height = Math.max(320, Math.floor(rect.height));
+        dpr = Math.min(window.devicePixelRatio || 1, 2);
+
+        canvas.width = width * dpr;
+        canvas.height = height * dpr;
+        ctx.setTransform(dpr, 0, 0, dpr, 0, 0);
+        ctx.fillStyle = '#03040a';
+        ctx.fillRect(0, 0, width, height);
+      }
+
+      window.addEventListener('resize', resizeCanvas);
+      const resizeObserver = new ResizeObserver(resizeCanvas);
+      resizeObserver.observe(stage);
+      resizeCanvas();
+
+      // =========================================================
+      // 8. 主渲染循环 (60fps)
+      // =========================================================
+      let lastFrameTime = performance.now();
+      let fpsFrames = 0;
+      let fpsLastCheck = performance.now();
+
+      function render(now) {
+        requestAnimationFrame(render);
+
+        const dt = Math.min(0.05, (now - lastFrameTime) / 1000);
+        lastFrameTime = now;
+        time += dt;
+
+        // FPS 统计
+        fpsFrames++;
+        if (now - fpsLastCheck >= 500) {
+          const fps = Math.round((fpsFrames * 1000) / (now - fpsLastCheck));
+          hudFps.textContent = `${fps} FPS`;
+          fpsFrames = 0;
+          fpsLastCheck = now;
+        }
+
+        // 自动巡演模式：每 8 秒丝滑切换形态 + 配色
+        if (autoShowcase) {
+          autoTimer += dt;
+          if (autoTimer >= 8) {
+            autoTimer = 0;
+            setMode((currentMode + 1) % MODES.length, true);
+            applyPalette(currentPaletteIdx + 1);
+          }
+        }
+
+        // 1. 提取实时音频频谱能量（未播放时用平滑呼吸波形待机）
+        let rawBass = 0;
+        let rawMid = 0;
+        let rawHigh = 0;
+
+        if (analyser && isPlaying) {
+          analyser.getByteFrequencyData(freqData);
+          analyser.getByteTimeDomainData(timeData);
+
+          for (let i = 0; i < 14; i++) rawBass += freqData[i];
+          rawBass /= (14 * 255);
+
+          for (let i = 14; i < 72; i++) rawMid += freqData[i];
+          rawMid /= (58 * 255);
+
+          for (let i = 72; i < 200; i++) rawHigh += freqData[i];
+          rawHigh /= (128 * 255);
+        } else {
+          // 优雅的待机呼吸律动，打开第一秒就炫酷
+          rawBass = 0.22 + Math.sin(time * 2.1) * 0.1 + Math.sin(time * 4.2) * 0.05;
+          rawMid = 0.18 + Math.cos(time * 1.6) * 0.08;
+          rawHigh = 0.14 + Math.sin(time * 3.1) * 0.06;
+        }
+
+        smoothBass += (rawBass - smoothBass) * 0.28;
+        smoothMid += (rawMid - smoothMid) * 0.22;
+        smoothHigh += (rawHigh - smoothHigh) * 0.2;
+
+        // 实时重低音鼓点检测 (Beat Drop!)
+        const bassDelta = rawBass - prevBass;
+        prevBass = rawBass;
+        if (beatCooldown > 0) beatCooldown -= dt;
+
+        const isBeat = isPlaying && rawBass > 0.52 && bassDelta > 0.065 && beatCooldown <= 0;
+        if (isBeat) {
+          beatCooldown = 0.2;
+          const intensity = Math.min(1.4, (rawBass - 0.35) * 2.1);
+          cameraShake = Math.max(cameraShake, 7.5 * intensity);
+          zoomPunch = Math.max(zoomPunch, 0.18 * intensity);
+          glitchFlash = Math.max(glitchFlash, 0.85 * intensity);
+          spawnShockwave(intensity);
+          spawnSparks(width * 0.5, height * 0.5, Math.floor(18 + intensity * 24), intensity);
+        }
+
+        cameraShake *= 0.86;
+        zoomPunch *= 0.88;
+        glitchFlash *= 0.82;
+        pointer.energy *= 0.92;
+
+        hudEnergy.textContent = `BASS ${String(Math.round(smoothBass * 100)).padStart(2, '0')}% · HIGH ${String(Math.round(smoothHigh * 100)).padStart(2, '0')}%`;
+
+        const palette = PALETTES[currentPaletteIdx];
+        const minDim = Math.min(width, height);
+        const cx = width * 0.5 + (Math.random() - 0.5) * cameraShake;
+        const cy = height * 0.5 + (Math.random() - 0.5) * cameraShake;
+
+        // 2. 动态拖尾残影清屏（核心丝滑感来源）
+        ctx.globalCompositeOperation = 'source-over';
+        const trailAlpha = currentMode === 1 ? 0.22 : 0.19;
+        ctx.fillStyle = `rgba(3, 4, 11, ${trailAlpha})`;
+        ctx.fillRect(0, 0, width, height);
+
+        // 3. 背景脉冲星云辉光
+        const bgRadius = minDim * (0.45 + smoothBass * 0.26);
+        const bgGrad = ctx.createRadialGradient(cx, cy, 4, cx, cy, bgRadius);
+        bgGrad.addColorStop(0, `rgba(${palette.c1[0]}, ${palette.c1[1]}, ${palette.c1[2]}, ${0.14 + smoothBass * 0.18})`);
+        bgGrad.addColorStop(0.45, `rgba(${palette.c3[0]}, ${palette.c3[1]}, ${palette.c3[2]}, ${0.07 + smoothMid * 0.08})`);
+        bgGrad.addColorStop(1, 'rgba(3, 4, 11, 0)');
+        ctx.fillStyle = bgGrad;
+        ctx.fillRect(0, 0, width, height);
+
+        // 4. 背景闪烁微星
+        for (let i = 0; i < stars.length; i++) {
+          const st = stars[i];
+          const alpha = st.a * (0.65 + 0.35 * Math.sin(time * 2 + st.twinkle) + smoothHigh * 0.4);
+          ctx.fillStyle = `rgba(210, 235, 255, ${Math.min(1, alpha)})`;
+          ctx.fillRect(st.x * width, st.y * height, st.r, st.r);
+        }
+
+        // 5. 切换叠加发光混合模式（真正的赛博霓虹 Bloom 效果）
+        ctx.globalCompositeOperation = 'lighter';
+
+        // 6. 绘制鼓点扩散冲击波圆环
+        for (let i = shockwaves.length - 1; i >= 0; i--) {
+          const sw = shockwaves[i];
+          sw.radius += (minDim * 0.018) + (sw.maxRadius - sw.radius) * 0.065;
+          sw.alpha *= 0.92;
+          if (sw.alpha < 0.015) {
+            shockwaves.splice(i, 1);
+            continue;
+          }
+          const col = sw.colorIdx === 1 ? palette.c1 : palette.c2;
+          ctx.beginPath();
+          ctx.arc(cx, cy, sw.radius, 0, Math.PI * 2);
+          ctx.strokeStyle = `rgba(${col[0]}, ${col[1]}, ${col[2]}, ${sw.alpha})`;
+          ctx.lineWidth = sw.lineWidth;
+          ctx.stroke();
+        }
+
+        // 7. 绘制中心双层音频频谱光环（量子核心 & 赛博虫洞 & 黑洞模式尤为炸裂）
+        const baseRingRadius = minDim * (currentMode === 3 ? 0.155 : 0.215) * (1 + smoothBass * 0.14 + zoomPunch * 0.35);
+
+        // 内圈发光核
+        if (currentMode === 3) {
+          // 黑洞事件视界（先盖一层纯黑核心 + 亮白吸积边缘）
+          ctx.globalCompositeOperation = 'source-over';
+          ctx.beginPath();
+          ctx.arc(cx, cy, baseRingRadius * 0.72, 0, Math.PI * 2);
+          ctx.fillStyle = '#010105';
+          ctx.fill();
+          ctx.globalCompositeOperation = 'lighter';
+        }
+
+        // 外围霓虹放射频谱条
+        const barMaxLen = minDim * (0.14 + smoothBass * 0.08);
+        const angleOffset = time * (currentMode === 2 ? -0.35 : 0.25);
+
+        for (let i = 0; i < SPECTRUM_BARS; i++) {
+          // 镜像对称采样，画面视觉更平衡高级
+          const symIdx = i < SPECTRUM_BARS / 2 ? i : SPECTRUM_BARS - 1 - i;
+          const freqIdx = Math.floor((symIdx / (SPECTRUM_BARS / 2)) * 120) + 2;
+
+          let val = 0;
+          if (analyser && isPlaying) {
+            val = freqData[freqIdx] / 255;
+          } else {
+            val = 0.12 + 0.14 * Math.abs(Math.sin(time * 3 + symIdx * 0.25));
+          }
+
+          if (val > peakHolds[i]) {
+            peakHolds[i] = val;
+          } else {
+            peakHolds[i] *= 0.955;
+          }
+
+          const angle = (i / SPECTRUM_BARS) * Math.PI * 2 + angleOffset;
+          const cos = Math.cos(angle);
+          const sin = Math.sin(angle);
+
+          const len = Math.max(3, Math.pow(val, 1.35) * barMaxLen);
+          const rStart = baseRingRadius;
+          const rEnd = baseRingRadius + len;
+
+          const rgb = getParticleColor(palette, symIdx / (SPECTRUM_BARS / 2), val);
+          ctx.strokeStyle = `rgba(${rgb[0]}, ${rgb[1]}, ${rgb[2]}, ${0.35 + val * 0.65})`;
+          ctx.lineWidth = Math.max(1.8, (minDim / 340) * 1.9);
+          ctx.beginPath();
+          ctx.moveTo(cx + cos * rStart, cy + sin * rStart);
+          ctx.lineTo(cx + cos * rEnd, cy + sin * rEnd);
+          ctx.stroke();
+
+          // 峰值漂浮霓虹点
+          const peakR = baseRingRadius + Math.pow(peakHolds[i], 1.35) * barMaxLen + 6;
+          ctx.fillStyle = `rgba(255, 255, 255, ${0.4 + peakHolds[i] * 0.6})`;
+          ctx.fillRect(cx + cos * peakR - 1.2, cy + sin * peakR - 1.2, 2.4, 2.4);
+        }
+
+        // 8. 3D 旋转与粒子形态更新渲染
+        rotY += dt * (0.28 + smoothBass * 0.9 + smoothMid * 0.35);
+        const targetRotX = currentMode === 2 ? 0.85 : (currentMode === 3 ? 0.42 : 0.26 + Math.sin(time * 0.4) * 0.22);
+        rotX += (targetRotX - rotX) * 0.04;
+
+        // 鼠标微调视角倾斜
+        const mouseTiltY = pointer.active ? ((pointer.x / width) - 0.5) * 0.7 : 0;
+        const mouseTiltX = pointer.active ? ((pointer.y / height) - 0.5) * 0.55 : 0;
+
+        const cosY = Math.cos(rotY + mouseTiltY);
+        const sinY = Math.sin(rotY + mouseTiltY);
+        const cosX = Math.cos(rotX + mouseTiltX);
+        const sinX = Math.sin(rotX + mouseTiltX);
+
+        const scale3D = minDim * 0.255 * (1 + zoomPunch * 0.65);
+        const fov = 3.6;
+
+        // 预计算鼠标投影偏移（用于互动排斥/吸引场）
+        const ptrX = pointer.x;
+        const ptrY = pointer.y;
+
+        for (let i = 0; i < PARTICLE_COUNT; i++) {
+          const p = particles[i];
+          const target = p.shapes[currentMode];
+
+          // 虫洞模式特殊：沿 Z 轴高速向镜头飞驰循环
+          if (currentMode === 1) {
+            const warpSpeed = dt * (1.25 + smoothBass * 4.2);
+            target.z += warpSpeed;
+            if (target.z > 2.2) target.z -= 4.4;
+          }
+
+          // 丝滑 Morph 插值到目标形态
+          const lerpSpeed = currentMode === 1 ? 0.18 : 0.085;
+          p.x += (target.x - p.x) * lerpSpeed;
+          p.y += (target.y - p.y) * lerpSpeed;
+          p.z += (target.z - p.z) * lerpSpeed;
+
+          // 获取该粒子对应频段的音频强度
+          let band = 0;
+          if (analyser && isPlaying) {
+            band = freqData[p.freqBin] / 255;
+          } else {
+            band = 0.16 + 0.12 * Math.sin(time * 2.5 + p.phase);
+          }
+
+          // 按形态计算音频形变位移
+          let px = p.x;
+          let py = p.y;
+          let pz = p.z;
+
+          if (currentMode === 0) {
+            // 量子核心：沿径向随音频尖刺脉冲
+            const spike = 1 + band * 0.58 + smoothBass * 0.28 + Math.sin(time * 3 + p.phase) * 0.04;
+            px *= spike;
+            py *= spike;
+            pz *= spike;
+          } else if (currentMode === 1) {
+            // 赛博虫洞：隧道壁随低音收缩扩张 + 螺旋扭曲
+            const twist = pz * 0.65 + time * 0.8;
+            const ct = Math.cos(twist * 0.25);
+            const st = Math.sin(twist * 0.25);
+            const nx = px * ct - py * st;
+            const ny = px * st + py * ct;
+            const pulse = 1 + band * 0.35 + smoothBass * 0.2;
+            px = nx * pulse;
+            py = ny * pulse;
+          } else if (currentMode === 2) {
+            // 声波星河：星系盘面产生立体声波涟漪
+            const dist = Math.hypot(px, pz);
+            py += Math.sin(dist * 4.5 - time * 5.2) * (0.14 + band * 0.42);
+            const expand = 1 + smoothBass * 0.16;
+            px *= expand;
+            pz *= expand;
+          } else if (currentMode === 3) {
+            // 黑洞脉冲：吸积盘高速涡旋 + 喷流拉长
+            const swirl = dt * (1.8 + smoothBass * 3.5);
+            const dist = Math.hypot(px, pz) + 0.001;
+            const ang = Math.atan2(pz, px) + (swirl / (dist * 0.7 + 0.4));
+            if (i < PARTICLE_COUNT * 0.82) {
+              target.x = Math.cos(ang) * dist;
+              target.z = Math.sin(ang) * dist;
+              py += (Math.sin(ang * 3 + time * 4) * band * 0.22);
+            } else {
+              // 极光喷流随高音冲天爆发
+              py *= (1 + band * 0.65 + smoothHigh * 0.45);
+            }
+          }
+
+          // 3D 旋转矩阵
+          let rx, ry, rz;
+          if (currentMode === 1) {
+            // 虫洞模式不绕 Y 轴乱转，保持直冲镜头的沉浸感
+            rx = px;
+            ry = py;
+            rz = pz;
+          } else {
+            const x1 = px * cosY - pz * sinY;
+            const z1 = px * sinY + pz * cosY;
+            const y2 = py * cosX - z1 * sinX;
+            const z2 = py * sinX + z1 * cosX;
+            rx = x1;
+            ry = y2;
+            rz = z2;
+          }
+
+          const depth = fov - rz;
+          if (depth <= 0.18) continue;
+
+          const perspective = fov / depth;
+          let sx = cx + rx * scale3D * perspective;
+          let sy = cy + ry * scale3D * perspective;
+
+          // 鼠标/触控引力交互场
+          if (pointer.active) {
+            const dx = sx - ptrX;
+            const dy = sy - ptrY;
+            const distSq = dx * dx + dy * dy;
+            const radius = minDim * 0.22;
+            if (distSq < radius * radius && distSq > 1) {
+              const dist = Math.sqrt(distSq);
+              const force = (1 - dist / radius) * (pointer.down ? 55 : 22);
+              const sign = pointer.down ? 1 : -0.65; // 悬停微吸，按下爆裂推开
+              sx += (dx / dist) * force * sign;
+              sy += (dy / dist) * force * sign;
+            }
+          }
+
+          // 屏幕外裁剪
+          if (sx < -20 || sx > width + 20 || sy < -20 || sy > height + 20) continue;
+
+          const pSize = Math.max(0.7, p.size * perspective * (0.75 + band * 1.15));
+          const alpha = Math.min(1, (0.28 + band * 0.72) * Math.min(1.2, perspective * 0.75));
+          const rgb = getParticleColor(palette, p.colorMix, band);
+
+          // 重低音爆裂时的 RGB 色差微闪（极强赛博质感）
+          if (glitchFlash > 0.25 && i % 9 === 0) {
+            const shift = glitchFlash * 8;
+            ctx.fillStyle = `rgba(255, 0, 120, ${alpha * 0.6})`;
+            ctx.fillRect(sx - shift, sy, pSize, pSize);
+            ctx.fillStyle = `rgba(0, 255, 255, ${alpha * 0.6})`;
+            ctx.fillRect(sx + shift, sy, pSize, pSize);
+          }
+
+          // 绘制发光粒子点
+          ctx.fillStyle = `rgba(${rgb[0]}, ${rgb[1]}, ${rgb[2]}, ${alpha})`;
+          if (pSize > 2.3) {
+            ctx.beginPath();
+            ctx.arc(sx, sy, pSize * 0.65, 0, Math.PI * 2);
+            ctx.fill();
+          } else {
+            ctx.fillRect(sx - pSize * 0.5, sy - pSize * 0.5, pSize, pSize);
+          }
+        }
+
+        // 9. 节拍爆裂火花粒子
+        for (let i = sparks.length - 1; i >= 0; i--) {
+          const sp = sparks[i];
+          sp.x += sp.vx;
+          sp.y += sp.vy;
+          sp.vx *= 0.96;
+          sp.vy *= 0.96;
+          sp.life -= sp.decay;
+          if (sp.life <= 0) {
+            sparks.splice(i, 1);
+            continue;
+          }
+          const col = sp.colorIdx === 0 ? palette.c1 : (sp.colorIdx === 1 ? palette.c2 : palette.c3);
+          ctx.strokeStyle = `rgba(${col[0]}, ${col[1]}, ${col[2]}, ${sp.life})`;
+          ctx.lineWidth = sp.size * sp.life;
+          ctx.beginPath();
+          ctx.moveTo(sp.x, sp.y);
+          ctx.lineTo(sp.x - sp.vx * 2.2, sp.y - sp.vy * 2.2);
+          ctx.stroke();
+        }
+
+        // 10. 底部镜像声波丝带（极简高级收尾）
+        if (timeData && isPlaying) {
+          ctx.beginPath();
+          const waveY = height * (stage.classList.contains('portrait-mode') ? 0.84 : 0.88);
+          const waveWidth = width * 0.72;
+          const startX = (width - waveWidth) * 0.5;
+          const step = Math.floor(timeData.length / 90);
+
+          for (let i = 0; i < 90; i++) {
+            const v = (timeData[i * step] - 128) / 128;
+            const env = Math.sin((i / 89) * Math.PI); // 两端平滑归零
+            const x = startX + (i / 89) * waveWidth;
+            const y = waveY + v * (32 + smoothBass * 42) * env;
+            if (i === 0) ctx.moveTo(x, y);
+            else ctx.lineTo(x, y);
+          }
+          ctx.strokeStyle = `rgba(${palette.c1[0]}, ${palette.c1[1]}, ${palette.c1[2]}, ${0.42 + smoothMid * 0.4})`;
+          ctx.lineWidth = 2;
+          ctx.stroke();
+        }
+      }
+
+      requestAnimationFrame(render);
+
+      // =========================================================
+      // 9. 交互控制绑定
+      // =========================================================
+      function setMode(idx, silent = false) {
+        currentMode = idx;
+        modeBtns.forEach((b, i) => b.classList.toggle('active', i === idx));
+        modeLabelEl.textContent = MODES[idx].label;
+        spawnShockwave(0.95);
+        spawnSparks(width * 0.5, height * 0.5, 28, 1.1);
+        if (!silent) showToast(`已切换形态：${MODES[idx].label.split(' ')[2]}`);
+      }
+
+      function togglePortrait() {
+        const on = stage.classList.toggle('portrait-mode');
+        btnPortrait.classList.toggle('active', on);
+        showToast(on ? '已切换 9:16 抖音竖屏画幅' : '已恢复全屏画幅');
+      }
+
+      function cycleCleanMode() {
+        cleanLevel = (cleanLevel + 1) % 3;
+        document.body.classList.toggle('clean-mode', cleanLevel >= 1);
+        document.body.classList.toggle('ultra-clean', cleanLevel === 2);
+        if (cleanLevel === 1) showToast('纯净模式 1：已隐藏控制栏（再按 H 隐藏顶部文字）');
+        else if (cleanLevel === 2) showToast('纯净模式 2：极致无字纯画面（按 H 恢复）');
+        else showToast('控制栏已恢复显示');
+      }
+
+      // 启动按钮
+      document.getElementById('splash-start').addEventListener('click', () => {
+        splash.classList.add('hidden');
+        startSynth();
+        spawnShockwave(1.2);
+        spawnSparks(width * 0.5, height * 0.5, 40, 1.3);
+      });
+
+      document.getElementById('splash-upload').addEventListener('click', () => {
+        fileInput.click();
+      });
+
+      // 控制栏按钮
+      btnPlay.addEventListener('click', togglePlayPause);
+      btnSynth.addEventListener('click', () => {
+        splash.classList.add('hidden');
+        startSynth();
+        showToast('已切换至内置赛博电音节拍');
+      });
+      btnUpload.addEventListener('click', () => fileInput.click());
+      fileInput.addEventListener('change', (e) => {
+        if (e.target.files && e.target.files[0]) {
+          loadAudioFile(e.target.files[0]);
+          e.target.value = '';
+        }
+      });
+      btnMic.addEventListener('click', startMic);
+
+      btnPortrait.addEventListener('click', togglePortrait);
+      btnRecord.addEventListener('click', toggleRecording);
+
+      modeBtns.forEach((btn) => {
+        btn.addEventListener('click', () => setMode(Number(btn.dataset.mode)));
+      });
+
+      btnPalette.addEventListener('click', () => applyPalette(currentPaletteIdx + 1));
+
+      btnAuto.addEventListener('click', () => {
+        autoShowcase = !autoShowcase;
+        autoTimer = 0;
+        btnAuto.classList.toggle('active', autoShowcase);
+        showToast(autoShowcase ? '自动巡演已开启（每 8 秒自动变形+换色）' : '自动巡演已关闭');
+      });
+
+      btnClean.addEventListener('click', cycleCleanMode);
+      btnExitClean.addEventListener('click', () => {
+        cleanLevel = 0;
+        document.body.classList.remove('clean-mode', 'ultra-clean');
+      });
+
+      // 本地音乐进度条拖动
+      seekSlider.addEventListener('input', () => {
+        if (audioElement && audioElement.duration) {
+          audioElement.currentTime = (seekSlider.value / 100) * audioElement.duration;
+        }
+      });
+
+      // 画布鼠标/触控引力爆破交互
+      canvas.addEventListener('pointermove', (e) => {
+        const rect = canvas.getBoundingClientRect();
+        pointer.x = e.clientX - rect.left;
+        pointer.y = e.clientY - rect.top;
+        pointer.active = true;
+      });
+      canvas.addEventListener('pointerdown', (e) => {
+        const rect = canvas.getBoundingClientRect();
+        pointer.x = e.clientX - rect.left;
+        pointer.y = e.clientY - rect.top;
+        pointer.active = true;
+        pointer.down = true;
+        spawnSparks(pointer.x, pointer.y, 26, 1.05);
+        spawnShockwave(0.75);
+      });
+      window.addEventListener('pointerup', () => {
+        pointer.down = false;
+      });
+      canvas.addEventListener('pointerleave', () => {
+        pointer.active = false;
+        pointer.down = false;
+      });
+
+      // 拖拽本地音频文件直接播放
+      let dragCounter = 0;
+      window.addEventListener('dragenter', (e) => {
+        e.preventDefault();
+        dragCounter++;
+        dropOverlay.classList.add('active');
+      });
+      window.addEventListener('dragleave', (e) => {
+        e.preventDefault();
+        dragCounter--;
+        if (dragCounter <= 0) {
+          dragCounter = 0;
+          dropOverlay.classList.remove('active');
+        }
+      });
+      window.addEventListener('dragover', (e) => e.preventDefault());
+      window.addEventListener('drop', (e) => {
+        e.preventDefault();
+        dragCounter = 0;
+        dropOverlay.classList.remove('active');
+        const file = e.dataTransfer.files && e.dataTransfer.files[0];
+        if (file && file.type.startsWith('audio/')) {
+          loadAudioFile(file);
+        } else if (file) {
+          showToast('请拖入音频文件（MP3 / WAV / M4A 等）');
+        }
+      });
+
+      // 快捷键（录屏时盲操超爽）
+      window.addEventListener('keydown', (e) => {
+        if (e.target.tagName === 'INPUT') return;
+        const k = e.key.toLowerCase();
+        if (k === '1') setMode(0);
+        else if (k === '2') setMode(1);
+        else if (k === '3') setMode(2);
+        else if (k === '4') setMode(3);
+        else if (k === 'c') applyPalette(currentPaletteIdx + 1);
+        else if (k === 'r') togglePortrait();
+        else if (k === 'h') cycleCleanMode();
+        else if (k === 'a') btnAuto.click();
+        else if (e.code === 'Space') {
+          e.preventDefault();
+          togglePlayPause();
+        }
+      });
+    })();
+  </script>
+</body>
+</html>
